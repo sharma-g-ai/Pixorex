@@ -51,6 +51,8 @@ npx @stoplight/spectral-cli lint contracts/*.yaml          # style
 npx @stoplight/prism-cli mock contracts/tablet-sync.yaml   # mock server on :4010
 ```
 
+Database: see `database/README.md`. It holds the 16 V2 tables in plain SQL; nothing connects to it yet.
+
 Other builds:
 
 - Help docs: see `docs/help/README.md`. `take.mjs` drives local Chrome against the dev server.
