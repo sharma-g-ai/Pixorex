@@ -83,6 +83,7 @@ All of these are built and tested.
 | Sign-out | `POST /me/sign-out` | 1.3 |
 | Location picker (cache it) | `GET /business-units/{buId}/locations/published` | 2.9 |
 | Equipment types (cache them) | `GET /business-units/{buId}/equipment-types?include=fields`, `GET /equipment-types/{typeId}` | 2.10, 2.12 |
+| Pick the type from the label (auto schema selection) | `POST /business-units/{buId}/schema-matches` | 2.28 |
 | Capture | `POST /business-units/{buId}/scans` | 2.21 |
 | Photos | `PUT /scans/{scanId}/photos/{photoNo}` | 2.22 |
 | Upload done | `POST /scans/{scanId}/upload-complete` | 2.23 |
@@ -100,6 +101,12 @@ All of these are built and tested.
 ## 5. Capture, step by step
 
 1. **On the phone:** make `client_capture_id` (a UUID) when the photo is taken, and keep it with the queued scan. The offline queue lives only on the phone.
+1a. **Pick the type from the label** (auto schema selection, standup 26 Nov 2026): the technician no longer chooses an equipment type. After the photos, read each one on the phone with ML Kit text recognition and send the texts, in photo order: `POST /business-units/{buId}/schema-matches` `{ocr_texts: [...]}` (1–4).
+   - **200** `{equipment_type_id, equipment_type_name, outcome, match_confidence, detected_label}`: use `equipment_type_id` to create the scan. `outcome` is `matched` (an existing type fitted at 0.75 or more) or `created` (no type fitted, so the API made and published a new one from the label; show it as new).
+   - **422** `label-not-read`: nothing was read, or the AI couldn't tell what the label is. Ask for closer photos.
+   - **503** `ai-unavailable`: try again later.
+   - Don't ask again for the same photos: a second call for a new kind of label makes a second new type.
+   - A retake keeps the old scan's type and skips this call, but still sends the OCR text in step 4.
 2. **Create the scan** with `client_capture_id`, `equipment_type_id`, `location_node_id`, `photo_count` (1–4), `captured_at`, and `retake_of_scan_id` for a retake. Send `Idempotency-Key` = `client_capture_id`.
    - **201:** new scan, `processing_status: "uploading"`, with its `record_no`, 10 digits, e.g. `1000000040` (show it as `100 000 004 0`).
    - **200:** the same capture was sent before; this is the same scan. Safe after a lost connection, and never counted twice.
@@ -115,7 +122,8 @@ All of these are built and tested.
      - `photo-too-large`;
      - `digest-mismatch`;
      - `validation`: not a JPEG, or a photo number outside 1–4.
-4. **Confirm**: `POST /scans/{scanId}/upload-complete` → **202** `{attempt_no: 1, processing_status: "extracting"}`.
+4. **Confirm**: `POST /scans/{scanId}/upload-complete` with body `{ocr_texts: [...]}` (the same texts as step 1a) → **202** `{attempt_no: 1, processing_status: "extracting"}`.
+   - With `ocr_texts` the AI fills the fields from the text, not the photos. Retry and re-extract reuse the same text. Without a body the photos are read, as before.
    - Safe to repeat.
    - **409** `photos-missing`: a photo number is missing.
    - **409** `invalid-state`: already confirmed, for example a repeat after a lost answer once extraction has moved on. Not an error: read `GET /scans/{scanId}` and carry on from its `processing_status`.

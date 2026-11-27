@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.auth.context import SignedIn
 from app.core.problems import ProblemError
-from app.services import idempotency, scan_history, scans
+from app.services import idempotency, scan_history, scans, schema_match
 
 router = APIRouter(tags=["Capture"])
 
@@ -82,8 +82,19 @@ async def upload_photo(
 
 
 @router.post("/scans/{scan_id}/upload-complete", operation_id="confirmUpload", status_code=202)
-async def confirm_upload(scan_id: UUID, session: SignedIn) -> scans.UploadConfirmed:
-    return await scans.confirm_upload(session, scan_id)
+async def confirm_upload(
+    scan_id: UUID, session: SignedIn, body: scans.UploadComplete | None = None
+) -> scans.UploadConfirmed:
+    return await scans.confirm_upload(session, scan_id, body.ocr_texts if body else None)
+
+
+@router.post("/business-units/{bu_id}/schema-matches", operation_id="matchSchema")
+async def match_schema(
+    bu_id: UUID, body: schema_match.MatchRequest, request: Request, session: SignedIn
+) -> schema_match.SchemaMatched:
+    return await schema_match.match(
+        session, bu_id, body, http=request.app.state.http, ai=request.app.state.ai
+    )
 
 
 @router.get("/scans/{scan_id}", operation_id="getScan", response_model=scans.Scan)

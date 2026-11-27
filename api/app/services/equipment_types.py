@@ -485,3 +485,51 @@ async def suggest_fields(
             "AI assist couldn't read the photo right now. Try again, or start blank.",
         ) from None
     return Suggestions(suggested_fields=[SuggestedField(**f) for f in fields])
+
+
+async def create_from_scan(
+    session: Session, bu_id: UUID, *, name: str, fields: list[FieldInput]
+) -> tuple[UUID, str]:
+    """A type discovered from a technician's scan (auto schema selection, standup 26 Nov 2026):
+    created with the AI's fields and published at once, so the scan can pin its contract.
+    The caller checks the technician's role. A taken name gets a number (Paint can 2).
+    Returns (type id, name)."""
+    if not fields:
+        raise ValueError("a discovered type needs fields")
+    rows = await repo.page(session.conn, bu_id=bu_id, status=None, after=None, limit=10_000)
+    taken = {_clean_name(r["name"]).casefold() for r in rows}
+    base = _clean_name(name)[:90]
+    unique, n = base, 2
+    while unique.casefold() in taken:
+        unique, n = f"{base} {n}", n + 1
+    process_id = await repo.default_process(session.conn, bu_id)
+    prompt_id = await repo.current_prompt_version(session.conn)
+    if process_id is None or prompt_id is None:
+        raise ProblemError(
+            409, "no-prompt-version", "New types can't be set up yet: ask your BU Admin."
+        )
+    type_id = await repo.create(
+        session.conn,
+        tenant_id=session.caller.tenant_id,
+        bu_id=bu_id,
+        process_id=process_id,
+        name=unique,
+        created_via="ai_assist",
+        copied_from=None,
+    )
+    row = await repo.one(session.conn, type_id)
+    if row is None:
+        raise RuntimeError("the new type is not visible to its creator")
+    for field in fields:
+        await _insert_field(session, row["version_id"], field, "ai_suggested")
+    await repo.publish(
+        session.conn,
+        tenant_id=session.caller.tenant_id,
+        type_id=type_id,
+        version_id=row["version_id"],
+        prompt_id=prompt_id,
+        user_id=session.caller.user_id,
+    )
+    summary = f"Created and published equipment type {unique} from a scan (AI)"
+    await _audit(session, bu_id, "equipment_type.created", summary, type_id)
+    return type_id, unique

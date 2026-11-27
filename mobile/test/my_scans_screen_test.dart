@@ -297,7 +297,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('New scan · retake'), findsOneWidget);
     expect(find.textContaining('The unreadable Motor Nameplate is closed and kept with its history'), findsOneWidget);
-    expect(find.text('Motor Nameplate'), findsOneWidget); // type kept from the old scan
+    expect(find.text('Equipment type · Motor Nameplate (same as the scan it replaces)'), findsOneWidget);
 
     await t.tap(find.byKey(const Key('shutter')));
     await t.pumpAndSettle();

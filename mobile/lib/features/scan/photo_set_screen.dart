@@ -336,7 +336,7 @@ class AddPhotoScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Row(children: [
-              Expanded(child: Text(draft.type.name, style: const TextStyle(fontSize: 12, color: CaptureColors.muted))),
+              Expanded(child: Text(draft.type?.name ?? 'Type picked from the label', style: const TextStyle(fontSize: 12, color: CaptureColors.muted))),
               Text('$taken photo${taken == 1 ? '' : 's'} taken', style: const TextStyle(fontSize: 12, color: CaptureColors.muted)),
             ]),
           ),

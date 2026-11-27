@@ -142,6 +142,7 @@ class Job:
     config: ai_proxy.AiConfig
     files: storage.StorageConfig
     queue_wait_ms: int | None
+    ocr_texts: list[str] | None = None  # the phone's OCR text: the AI reads it, not the photos
 
 
 @dataclass(frozen=True)
@@ -189,16 +190,21 @@ async def prepare(conn: Conn, settings: WorkerSettings, event: dict[str, Any]) -
         config=config,
         files=files,
         queue_wait_ms=event.get("waited_ms"),
+        ocr_texts=event["payload"].get("ocr_texts") or None,
     )
 
 
 async def call(settings: WorkerSettings, job: Job) -> Outcome:
     """Step 2 of 3, with no database connection open: reads the photos and asks the provider.
     A storage error is raised (the outbox retries it); the provider's failures are an outcome."""
-    photos = [
-        (image, _photo_mime(image))
-        for image in [await storage.get(job.files, key) for key in job.photo_keys]
-    ]
+    photos = (
+        []
+        if job.ocr_texts
+        else [
+            (image, _photo_mime(image))
+            for image in [await storage.get(job.files, key) for key in job.photo_keys]
+        ]
+    )
     started = time.monotonic()
     try:
         async with (
@@ -213,6 +219,7 @@ async def call(settings: WorkerSettings, job: Job) -> Outcome:
                 fields=job.fields,
                 type_names=sorted(job.types),
                 extra_instructions=job.instructions,
+                label_texts=job.ocr_texts,
             )
     except TimeoutError:
         outcome = Outcome("timed_out")

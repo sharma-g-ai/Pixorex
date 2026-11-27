@@ -77,8 +77,16 @@ class ScanRepository {
         headers: {'Content-Type': 'image/jpeg', 'Content-Digest': contentDigest(jpeg)},
       );
 
+  /// Contract 2.28: the type the label's OCR text fits; the API makes a new one if none does.
+  Future<SchemaMatch> matchSchema(String buId, List<String> ocrTexts) async => SchemaMatch.fromJson(
+      await _api.post('/business-units/$buId/schema-matches', body: {'ocr_texts': ocrTexts}));
+
   /// Contract 2.23: queues the AI extraction (the API writes the outbox event). Safe to repeat.
-  Future<void> confirmUpload(String scanId) => _api.post('/scans/$scanId/upload-complete');
+  /// With [ocrTexts] the AI reads the text, not the photos.
+  Future<void> confirmUpload(String scanId, {List<String>? ocrTexts}) => _api.post(
+        '/scans/$scanId/upload-complete',
+        body: ocrTexts == null ? null : {'ocr_texts': ocrTexts},
+      );
 
   /// Contract 3.28: the scan's events, oldest first, and where it is now.
   Future<ScanHistory> history(String scanId) async => ScanHistory.fromJson(await _api.get('/scans/$scanId/history'));

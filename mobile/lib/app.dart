@@ -16,6 +16,7 @@ import 'features/auth/splash_screen.dart';
 import 'features/home/home_screen.dart';
 import 'core/secure_store.dart';
 import 'core/api_exception.dart';
+import 'features/scan/label_reader.dart';
 import 'features/scan/location_pick.dart';
 import 'features/scan/my_scans_screen.dart';
 import 'features/scan/new_scan_flow.dart';
@@ -44,6 +45,7 @@ class PixorexApp extends StatefulWidget {
     required this.invites,
     required this.linkSource,
     this.photoSource,
+    this.labelReader,
     this.store = const PlatformSecureStore(),
   });
   final InviteRepository invites;
@@ -51,6 +53,9 @@ class PixorexApp extends StatefulWidget {
 
   /// The camera; tests pass a fake. Defaults to the phone's camera and gallery.
   final PhotoSource Function()? photoSource;
+
+  /// Reads label text on the phone; tests pass a fake. Defaults to ML Kit.
+  final LabelReader Function()? labelReader;
 
   /// Where small per-phone settings live (the last location per unit).
   final SecureStore store;
@@ -118,14 +123,19 @@ class _PixorexAppState extends State<PixorexApp> {
       navigatorKey: _navigator,
       builder: (context, child) =>
           AnnotatedRegion<SystemUiOverlayStyle>(value: brandSystemBars, child: child!),
-      home: _AuthGate(photoSource: widget.photoSource ?? DevicePhotoSource.new, store: widget.store),
+      home: _AuthGate(
+        photoSource: widget.photoSource ?? DevicePhotoSource.new,
+        labelReader: widget.labelReader ?? MlKitLabelReader.new,
+        store: widget.store,
+      ),
     );
   }
 }
 
 class _AuthGate extends StatelessWidget {
-  const _AuthGate({required this.photoSource, required this.store});
+  const _AuthGate({required this.photoSource, required this.labelReader, required this.store});
   final PhotoSource Function() photoSource;
+  final LabelReader Function() labelReader;
   final SecureStore store;
 
   @override
@@ -152,6 +162,7 @@ class _AuthGate extends StatelessWidget {
           scans: scans,
           lastLocations: LastLocationStore(store, userId: session.me!.userId),
           photoSource: photoSource,
+          labelReader: labelReader,
           buId: buId,
           unitName: unit!.name ?? '',
           tenantName: session.me!.tenantName,

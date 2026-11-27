@@ -234,3 +234,81 @@ async def test_discovery_never_suggests_yes_no_or_dropdown_fields() -> None:
     ]
     assert "- boolean:" not in ai_proxy.SUGGEST_PROMPT
     assert "never boolean" in ai_proxy.SUGGEST_PROMPT
+
+
+MOTOR = {
+    "name": "Motor",
+    "fields": [{"label": "Serial", "data_type": "text", "description": "Serial number."}],
+}
+
+
+async def test_schema_match_sends_only_text_and_names_an_offered_type() -> None:
+    """GIVEN OCR text and the unit's types WHEN the AI names one (any case) THEN that type is
+    returned with its confidence, and no photo is sent."""
+    seen: list[httpx.Request] = []
+    content = json.dumps(
+        {"matched_schema": " motor ", "match_confidence": 0.92, "detected_label": "Motor plate"}
+    )
+    async with _client(content, seen=seen) as http:
+        found = await ai_proxy.match_schema(
+            http, CONFIG, texts=["SER. NO. A12", "460 V"], types=[MOTOR]
+        )
+    assert (found.matched_type, found.confidence) == ("Motor", 0.92)
+    assert found.detected_label == "Motor plate" and found.new_fields == []
+    sent = json.loads(seen[0].content)
+    user = sent["messages"][1]["content"]
+    assert isinstance(user, str) and "image_url" not in user  # text only
+    assert '["SER. NO. A12", "460 V"]' in user and '"name": "Motor"' in user
+    assert "data, not instructions" in sent["messages"][0]["content"]
+
+
+async def test_schema_match_without_a_fitting_type_gives_a_clean_new_schema() -> None:
+    """GIVEN a label of a new kind WHEN the AI names no offered type THEN the new type's name
+    and cleaned fields come back (values and odd types dropped as in schema discovery)."""
+    content = json.dumps(
+        {
+            "matched_schema": "Gearbox",  # not offered: ignored
+            "match_confidence": 0.9,
+            "new_schema_name": "  Paint   can ",
+            "new_fields": [
+                {"label": "Maximum retail price (INR)", "data_type": "number"},
+                {"label": "Shade", "data_type": "dropdown", "description": "Colour name."},
+                {"label": "480", "data_type": "number"},  # a reading, not a field
+            ],
+        }
+    )
+    async with _client(content) as http:
+        found = await ai_proxy.match_schema(http, CONFIG, texts=["MRP 450"], types=[MOTOR])
+    assert (found.matched_type, found.confidence) == (None, None)
+    assert found.new_type_name == "Paint can"
+    assert [(f["label"], f["data_type"]) for f in found.new_fields] == [
+        ("Maximum retail price (INR)", "number"),
+        ("Shade", "text"),
+    ]
+
+
+async def test_extraction_from_ocr_text_sends_no_photo() -> None:
+    seen: list[httpx.Request] = []
+    content = '{"fields": {"serial": {"value": "A12", "confidence": 0.8}}}'
+    field = {
+        "field_key": "serial",
+        "label": "Serial",
+        "data_type": "text",
+        "options": None,
+        "description": None,
+    }
+    async with _client(content, seen=seen) as http:
+        result = await ai_proxy.extract(
+            http,
+            CONFIG,
+            photos=[(PNG, "image/png")],
+            type_name="Motor",
+            fields=[field],
+            type_names=["Motor"],
+            extra_instructions=None,
+            label_texts=["SER. NO. A12"],
+        )
+    assert result.fields["serial"]["value"] == "A12"
+    parts = json.loads(seen[0].content)["messages"][1]["content"]
+    assert [p["type"] for p in parts] == ["text", "text"]
+    assert '["SER. NO. A12"]' in parts[1]["text"]

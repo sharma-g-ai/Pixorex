@@ -1032,6 +1032,95 @@ paths:
                 $ref: ./common.yaml#/components/schemas/Problem
         '429':
           $ref: ./common.yaml#/components/responses/TooManyRequests
+  /business-units/{buId}/schema-matches:
+    post:
+      tags:
+      - Capture
+      operationId: matchSchema
+      summary: Pick the equipment type for a label from its OCR text (auto schema selection)
+      description: 'Contract ref 2.28 in the API Contracts doc.
+
+
+        Auto schema selection (standup 26 Nov 2026): the technician no longer picks a type. The phone reads each
+        photo with ML Kit OCR and sends the text; the AI Inference Proxy compares it with the unit''s published types.
+        A type matched with confidence 0.75 or more is returned (outcome matched). Otherwise the type the AI designs
+        from the text is created and published in the unit with created_via ai_assist and fields of origin
+        ai_suggested, audited as the technician (outcome created); a taken name gets a number. The phone then
+        creates the scan with equipment_type_id and sends the same text with upload-complete. The text is not stored.'
+      x-roles: *id009
+      x-brd:
+      - US-010
+      - US-011
+      x-sprint: S3
+      parameters:
+      - *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ocr_texts:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  items:
+                    type: string
+              required:
+              - ocr_texts
+      responses:
+        '200':
+          description: The type to create the scan with
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  equipment_type_id:
+                    $ref: ./common.yaml#/components/schemas/Uuid
+                  equipment_type_name:
+                    type: string
+                  outcome:
+                    type: string
+                    enum:
+                    - matched
+                    - created
+                  match_confidence:
+                    type:
+                    - number
+                    - 'null'
+                  detected_label:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - equipment_type_id
+                - equipment_type_name
+                - outcome
+                - match_confidence
+                - detected_label
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          $ref: ./common.yaml#/components/responses/Conflict
+        '422':
+          description: 'No text was read, or the AI could not tell what the label is. Problem type:
+            /problems/label-not-read.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '503':
+          description: 'The AI proxy is not configured or did not answer. Problem type: /problems/ai-unavailable.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
   /scans/{scanId}/photos/{photoNo}:
     put:
       tags:
@@ -1103,7 +1192,9 @@ paths:
       description: 'Contract ref 2.23 in the API Contracts doc.
 
 
-        Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78.'
+        Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78.
+        With ocr_texts the event carries the text and the AI extracts from it, not from the photos (auto schema
+        selection, standup 26 Nov 2026).'
       x-roles: *id009
       x-brd:
       - US-011
@@ -1111,6 +1202,21 @@ paths:
       x-sprint: S3
       parameters:
       - *id010
+      requestBody:
+        required: false
+        description: Optional. The text the phone read from each photo with ML Kit OCR, in photo order. When sent,
+          the AI reads this text instead of the photos; a retry or re-extract sends the same text again.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ocr_texts:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  items:
+                    type: string
       responses:
         '202':
           description: Extraction queued

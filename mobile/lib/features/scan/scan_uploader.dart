@@ -28,10 +28,12 @@ class ScanUploader {
         ..sentScanId = null;
     }
 
+    final type = draft.type;
+    if (type == null) throw StateError('the type is picked before the scan is sent');
     final scan = await _scans.createScan(
       buId: buId,
       clientCaptureId: draft.clientCaptureId,
-      equipmentTypeId: draft.type.typeId,
+      equipmentTypeId: type.typeId,
       locationNodeId: locationNodeId,
       photoCount: draft.photos.length,
       capturedAt: draft.capturedAt,
@@ -48,7 +50,7 @@ class ScanUploader {
     for (var i = 0; i < draft.photos.length; i++) {
       await _scans.uploadPhoto(scan.scanId, i + 1, draft.photos[i]);
     }
-    await _scans.confirmUpload(scan.scanId);
+    await _scans.confirmUpload(scan.scanId, ocrTexts: draft.ocrTexts);
     return scan;
   }
 }

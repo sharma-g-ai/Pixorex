@@ -293,7 +293,16 @@ async def upload_photo(
     )
 
 
-async def confirm_upload(session: Session, scan_id: UUID) -> UploadConfirmed:
+class UploadComplete(BaseModel):
+    """Contract 2.23 body (optional): the text the phone read from each photo (ML Kit OCR).
+    When sent, the AI reads this text instead of the photos (auto schema selection)."""
+
+    ocr_texts: list[str] | None = Field(default=None, min_length=1, max_length=4)
+
+
+async def confirm_upload(
+    session: Session, scan_id: UUID, ocr_texts: list[str] | None = None
+) -> UploadConfirmed:
     """Contract 2.23: queues attempt 1 for the AI proxy. Safe to retry: while attempt 1 is
     still waiting or running, the same answer comes back."""
     row = await _own_scan(session, scan_id)
@@ -317,6 +326,7 @@ async def confirm_upload(session: Session, scan_id: UUID) -> UploadConfirmed:
         attempt_no=1,
         contract_id=row["contract_id"],
         trigger="first",
+        ocr_texts=ocr_texts,
     )
     return UploadConfirmed(
         scan_id=scan_id, record_no=row["record_no"], attempt_no=1, processing_status="extracting"
@@ -383,6 +393,7 @@ async def retry(session: Session, scan_id: UUID) -> AttemptSummary:
         attempt_no=attempt_no,
         contract_id=row["contract_id"],
         trigger="retry",
+        ocr_texts=await repo.last_ocr_texts(session.conn, scan_id),
     )
     return await _queued(session, scan_id, attempt_no)
 
@@ -404,6 +415,7 @@ async def re_extract(session: Session, scan_id: UUID, body: ReExtract) -> Attemp
         attempt_no=attempt_no,
         contract_id=kind["contract_id"],
         trigger="re_extract",
+        ocr_texts=await repo.last_ocr_texts(session.conn, scan_id),
     )
     return await _queued(session, scan_id, attempt_no)
 

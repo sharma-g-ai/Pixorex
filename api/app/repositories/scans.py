@@ -208,10 +208,18 @@ async def attempts(conn: Conn, scan_id: UUID) -> list[dict[str, Any]]:
 
 
 async def start_attempt(
-    conn: Conn, *, tenant_id: UUID, scan_id: UUID, attempt_no: int, contract_id: UUID, trigger: str
+    conn: Conn,
+    *,
+    tenant_id: UUID,
+    scan_id: UUID,
+    attempt_no: int,
+    contract_id: UUID,
+    trigger: str,
+    ocr_texts: list[str] | None = None,
 ) -> UUID:
     """A queued attempt, the scan moved to extracting, and the outbox event for the AI proxy,
-    in the caller's transaction (ARCHITECTURE §8)."""
+    in the caller's transaction (ARCHITECTURE §8). The phone's OCR text, when sent, rides in
+    the event payload: the AI then reads the text instead of the photos."""
     cur = await conn.execute(
         "INSERT INTO extraction_attempt (tenant_id, scan_id, attempt_no, contract_id, trigger)"
         " VALUES (%s, %s, %s, %s, %s) RETURNING id",
@@ -227,10 +235,29 @@ async def start_attempt(
     )
     await conn.execute(
         "INSERT INTO outbox_event (tenant_id, event_type, payload) VALUES (%s, %s,"
-        " jsonb_build_object('attempt_id', %s::text, 'scan_id', %s::text))",
-        (tenant_id, EXTRACTION_EVENT, attempt_id, scan_id),
+        " jsonb_build_object('attempt_id', %s::text, 'scan_id', %s::text)"
+        " || jsonb_strip_nulls(jsonb_build_object('ocr_texts', %s::jsonb)))",
+        (
+            tenant_id,
+            EXTRACTION_EVENT,
+            attempt_id,
+            scan_id,
+            json.dumps(ocr_texts) if ocr_texts else None,
+        ),
     )
     return attempt_id
+
+
+async def last_ocr_texts(conn: Conn, scan_id: UUID) -> list[str] | None:
+    """The OCR text sent with the scan's latest extraction, for a retry or re-extract."""
+    cur = await conn.execute(
+        "SELECT payload->'ocr_texts' AS texts FROM outbox_event WHERE event_type = %s"
+        " AND payload->>'scan_id' = %s AND payload ? 'ocr_texts'"
+        " ORDER BY created_at DESC LIMIT 1",
+        (EXTRACTION_EVENT, str(scan_id)),
+    )
+    row = await cur.fetchone()
+    return list(row["texts"]) if row else None
 
 
 async def ai_fields(conn: Conn, contract_id: UUID, attempt_id: UUID) -> list[dict[str, Any]]:

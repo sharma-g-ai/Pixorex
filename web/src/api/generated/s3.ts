@@ -386,6 +386,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/business-units/{buId}/schema-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pick the equipment type for a label from its OCR text (auto schema selection)
+         * @description Contract ref 2.28 in the API Contracts doc.
+         *
+         *     Auto schema selection (standup 26 Nov 2026): the technician no longer picks a type. The phone reads each photo with ML Kit OCR and sends the text; the AI Inference Proxy compares it with the unit's published types. A type matched with confidence 0.75 or more is returned (outcome matched). Otherwise the type the AI designs from the text is created and published in the unit with created_via ai_assist and fields of origin ai_suggested, audited as the technician (outcome created); a taken name gets a number. The phone then creates the scan with equipment_type_id and sends the same text with upload-complete. The text is not stored.
+         */
+        post: operations["matchSchema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scans/{scanId}/photos/{photoNo}": {
         parameters: {
             query?: never;
@@ -421,7 +443,7 @@ export interface paths {
          * All photos sent; extraction queued (ACK < 500 ms)
          * @description Contract ref 2.23 in the API Contracts doc.
          *
-         *     Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78.
+         *     Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78. With ocr_texts the event carries the text and the AI extracts from it, not from the photos (auto schema selection, standup 26 Nov 2026).
          */
         post: operations["confirmUpload"];
         delete?: never;
@@ -799,6 +821,15 @@ export interface components {
         };
         /** @description Unit scan quota reached (HTTP 402, Release Plan S3). Limit storage is OPEN O-7. */
         QuotaExceeded: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Wrong state for this action, locked after publish, or idempotency conflict. */
+        Conflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1650,6 +1681,64 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    matchSchema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
+                buId: components["parameters"]["BuId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ocr_texts: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The type to create the scan with */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        equipment_type_id: components["schemas"]["Uuid"];
+                        equipment_type_name: string;
+                        /** @enum {string} */
+                        outcome: "matched" | "created";
+                        match_confidence: number | null;
+                        detected_label: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description No text was read, or the AI could not tell what the label is. Problem type: /problems/label-not-read. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The AI proxy is not configured or did not answer. Problem type: /problems/ai-unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     uploadPhoto: {
         parameters: {
             query?: never;
@@ -1708,7 +1797,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional. The text the phone read from each photo with ML Kit OCR, in photo order. When sent, the AI reads this text instead of the photos; a retry or re-extract sends the same text again. */
+        requestBody?: {
+            content: {
+                "application/json": {
+                    ocr_texts?: string[];
+                };
+            };
+        };
         responses: {
             /** @description Extraction queued */
             202: {

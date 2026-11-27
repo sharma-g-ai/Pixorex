@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:pixorex_mobile/core/device_id.dart';
 import 'package:pixorex_mobile/core/oidc_client.dart';
 import 'package:pixorex_mobile/core/secure_store.dart';
 import 'package:pixorex_mobile/features/scan/photo_source.dart';
+import 'package:pixorex_mobile/features/scan/label_reader.dart';
 import 'package:provider/provider.dart';
 import 'package:pixorex_mobile/features/auth/activate_screen.dart';
 import 'package:pixorex_mobile/features/auth/activation_controller.dart';
@@ -116,13 +118,15 @@ Future<void> openLink(WidgetTester t, TestLinks links, String link) async {
   await t.pumpAndSettle();
 }
 
-Future<void> pumpApp(WidgetTester t, Rig rig, {PhotoSource Function()? photoSource, LinkSource? links}) async {
+Future<void> pumpApp(WidgetTester t, Rig rig,
+    {PhotoSource Function()? photoSource, LabelReader Function()? labelReader, LinkSource? links}) async {
   await t.pumpWidget(ChangeNotifierProvider<SessionController>.value(
     value: rig.session,
     child: PixorexApp(
       invites: rig.invites,
       linkSource: links ?? NoLinks(),
       photoSource: photoSource,
+      labelReader: labelReader ?? FakeLabelReader.new, // ML Kit needs a real phone
       store: rig.mem,
     ),
   ));
@@ -396,4 +400,21 @@ void main() {
       expect(find.text('This invite link has expired'), findsOneWidget);
     });
   });
+}
+
+/// ML Kit on the phone, faked: the n-th different photo reads as texts[n-1], or
+/// 'LABEL TEXT n'. The same photo always reads the same, as on a phone.
+class FakeLabelReader implements LabelReader {
+  FakeLabelReader([this.texts = const []]);
+  final List<String> texts;
+  final _photos = <String, int>{};
+
+  @override
+  Future<String> read(Uint8List jpeg) async {
+    final n = _photos.putIfAbsent('${jpeg.length}:${jpeg.hashCode}', () => _photos.length + 1);
+    return n <= texts.length ? texts[n - 1] : 'LABEL TEXT $n';
+  }
+
+  @override
+  void dispose() {}
 }

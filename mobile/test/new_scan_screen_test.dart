@@ -6,7 +6,7 @@ import 'package:pixorex_mobile/features/scan/new_scan_screen.dart';
 import 'package:pixorex_mobile/features/scan/scan_repository.dart';
 
 import 'photo_set_screen_test.dart' show FakePhotoSource;
-import 'auth_flow_test.dart' show Rig, json, meJson, problem, pumpApp;
+import 'auth_flow_test.dart' show Rig, json, meJson, pumpApp;
 
 Map<String, dynamic> typesPage(List<String> names, {String? next}) => {
       'items': [
@@ -42,8 +42,8 @@ Future<List<String>> pumpNewScan(
       buId: 'b1',
       unitName: 'PPG Plant 04 — Coatings',
       initialType: initialType,
-      onShutter: (type) => shutters.add(type.name),
-      onGallery: (type) => shutters.add('gallery:${type.name}'),
+      onShutter: () => shutters.add('shutter'),
+      onGallery: () => shutters.add('gallery'),
     ),
   ));
   await t.pumpAndSettle();
@@ -98,53 +98,33 @@ void main() {
   });
 
   group('New scan', () {
-    testWidgets('GIVEN no type yet WHEN the screen opens THEN capture is blocked', (t) async {
-      final taken = await pumpNewScan(t, (r) async => json(typesPage(['Motor Nameplate'])));
-      expect(find.text('Scanning for '), findsNothing); // rich text, checked below
+    testWidgets('GIVEN the screen opens THEN there is no type to pick and capture is ready at once', (t) async {
+      final calls = <String>[];
+      final taken = await pumpNewScan(t, (r) async {
+        calls.add(r.url.path);
+        return json({});
+      });
       expect(find.textContaining('PPG Plant 04 — Coatings', findRichText: true), findsOneWidget);
-      expect(find.text('Select equipment type'), findsOneWidget);
-      expect(find.text('Choose the equipment type to start'), findsOneWidget);
-      expect(find.text('Pick a type first'), findsOneWidget);
-      await t.tap(find.byKey(const Key('shutter')));
-      await t.tap(find.text('Gallery'));
-      expect(taken, isEmpty);
-    });
-
-    testWidgets('GIVEN the unit types WHEN one is picked from the sheet THEN capture uses it', (t) async {
-      final taken = await pumpNewScan(t, (r) async => json(typesPage(['Paint / Chemical Label', 'Motor Nameplate'])));
-      await t.tap(find.text('Select equipment type'));
-      await t.pumpAndSettle();
-      expect(find.text('Types set up for your business unit'), findsOneWidget);
-      expect(find.text("Don't see the type you need? Ask your BU Admin to add it for this unit."), findsOneWidget);
-
-      await t.tap(find.text('Motor Nameplate'));
-      await t.pumpAndSettle();
-      expect(find.text('Fill the screen with the nameplate'), findsOneWidget);
-      expect(find.text('Take photo'), findsOneWidget);
+      expect(find.text('Equipment type is picked from the label automatically'), findsOneWidget);
+      expect(find.text('Select equipment type'), findsNothing);
+      expect(find.text('Fill the screen with the label'), findsOneWidget);
+      expect(calls.where((c) => c.endsWith('/equipment-types')), isEmpty); // nothing to load first
 
       await t.tap(find.byKey(const Key('shutter')));
       await t.tap(find.text('Gallery'));
-      expect(taken, ['Motor Nameplate', 'gallery:Motor Nameplate']);
+      expect(taken, ['shutter', 'gallery']);
     });
 
-    testWidgets('GIVEN the type from the last scan WHEN the screen opens THEN it is kept', (t) async {
-      final taken = await pumpNewScan(t, (r) async => json(typesPage(['Motor Nameplate'])),
+    testWidgets('GIVEN a retake WHEN the screen opens THEN the old type is shown, not changeable', (t) async {
+      await pumpNewScan(t, (r) async => json({}),
           initialType: const EquipmentType(typeId: 't-Motor Nameplate', name: 'Motor Nameplate'));
-      expect(find.text('Motor Nameplate'), findsOneWidget);
-      await t.tap(find.byKey(const Key('shutter')));
-      expect(taken, ['Motor Nameplate']);
-    });
-
-    testWidgets('GIVEN no published types WHEN the screen opens THEN it says to ask the BU Admin', (t) async {
-      await pumpNewScan(t, (r) async => json(typesPage([])));
-      expect(find.text('No equipment types are set up for this unit yet. Ask your BU Admin to add one.'), findsOneWidget);
+      expect(find.text('Equipment type · Motor Nameplate (same as the scan it replaces)'), findsOneWidget);
     });
 
     testWidgets('GIVEN a signed-in technician WHEN New scan is tapped on Home THEN it opens for their unit', (t) async {
       final rig = Rig((r) async {
         final p = r.url.path;
         if (p.endsWith('/me/scans')) return json({'items': [], 'page': {'next_cursor': null}});
-        if (p.endsWith('/equipment-types')) return json(typesPage(['Motor Nameplate']));
         return json(meJson());
       });
       await rig.session.signIn(loginHint: 'j@x.co');
@@ -153,17 +133,6 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('New scan'), findsOneWidget);
       expect(find.textContaining('PPG Plant 04 — Coatings', findRichText: true), findsOneWidget);
-      expect(rig.calls, contains('GET /api/v1/business-units/b1/equipment-types'));
-    });
-
-    testWidgets('GIVEN the types fail to load WHEN Retry is tapped THEN they load', (t) async {
-      var fail = true;
-      await pumpNewScan(t, (r) async => fail ? problem(503, 'service-unavailable') : json(typesPage(['Motor Nameplate'])));
-      expect(find.text('detail for service-unavailable'), findsOneWidget);
-      fail = false;
-      await t.tap(find.text('Retry'));
-      await t.pumpAndSettle();
-      expect(find.text('Select equipment type'), findsOneWidget);
     });
   });
 }
