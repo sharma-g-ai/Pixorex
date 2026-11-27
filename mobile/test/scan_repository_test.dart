@@ -73,7 +73,7 @@ void main() {
       ..['equipment_type_name'] = null
       ..['contract_id'] = null);
     expect(s.equipmentTypeId, isNull);
-    expect(s.equipmentTypeName, typePending);
+    expect(s.equipmentTypeName, 'Type not picked yet');
     expect(s.hasTypeMismatch, isFalse);
   });
 

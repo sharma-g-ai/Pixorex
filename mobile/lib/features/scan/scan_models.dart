@@ -315,4 +315,4 @@ class Page<T> {
 }
 
 /// Shown for a scan whose type the AI has not picked yet (auto schema selection).
-const typePending = 'Reading the label…';
+const typePending = 'Type not picked yet';
