@@ -204,15 +204,18 @@ Future<bool> Function(MyScan old) retakeWith(
     (old) async {
           try {
             final scan = await scans.scan(old.scanId);
-            final type = (await scans.equipmentTypes(scan.buId)).where((t) => t.typeId == scan.equipmentTypeId).firstOrNull;
-            if (type == null) {
+            // No type: the old scan failed before the AI picked one, so the retake is picked again.
+            final type = scan.equipmentTypeId == null
+                ? null
+                : (await scans.equipmentTypes(scan.buId)).where((t) => t.typeId == scan.equipmentTypeId).firstOrNull;
+            if (scan.equipmentTypeId != null && type == null) {
               throw ApiException(
                 status: 409,
                 code: 'type-not-published',
                 title: '${scan.equipmentTypeName} is no longer set up for this unit. Ask your BU Admin.',
               );
             }
-            if (scan.reviewStatus == 'rejected') {
+            if (scan.reviewStatus == 'rejected' && type != null) {
               final sent = await nav.push<bool>(MaterialPageRoute(
                 builder: (_) => RejectedRetakeScreen(scans: scans, old: scan, type: type, photoSource: photoSource),
               ));

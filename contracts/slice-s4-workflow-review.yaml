@@ -1524,7 +1524,9 @@ components:
         record_no:
           type: string
         equipment_type_name:
-          type: string
+          type:
+          - string
+          - 'null'
         location_path:
           type: string
         processing_status:
@@ -2299,7 +2301,9 @@ components:
         bu_name:
           type: string
         equipment_type_name:
-          type: string
+          type:
+          - string
+          - 'null'
         captured_by_name:
           type: string
         location_path:

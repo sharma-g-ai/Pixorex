@@ -129,7 +129,10 @@ class Scan {
   final String scanId;
   final String recordNo;
   final String buId;
-  final String equipmentTypeId;
+  /// Null until the AI has picked the type from the label (auto schema selection).
+  final String? equipmentTypeId;
+
+  /// [typePending] while the AI has not picked the type yet.
   final String equipmentTypeName;
   final String locationPath;
   final String? locationNodeId;
@@ -164,8 +167,8 @@ class Scan {
       scanId: j['scan_id'] as String,
       recordNo: j['record_no'] as String,
       buId: j['bu_id'] as String,
-      equipmentTypeId: j['equipment_type_id'] as String,
-      equipmentTypeName: j['equipment_type_name'] as String,
+      equipmentTypeId: j['equipment_type_id'] as String?,
+      equipmentTypeName: j['equipment_type_name'] as String? ?? typePending,
       locationPath: j['location_path'] as String,
       locationNodeId: j['location_node_id'] as String?,
       processingStatus: j['processing_status'] as String,
@@ -233,7 +236,7 @@ class MyScan {
   factory MyScan.fromJson(Map<String, dynamic> j) => MyScan(
         scanId: j['scan_id'] as String,
         recordNo: j['record_no'] as String,
-        equipmentTypeName: j['equipment_type_name'] as String,
+        equipmentTypeName: j['equipment_type_name'] as String? ?? typePending,
         locationPath: j['location_path'] as String,
         processingStatus: j['processing_status'] as String,
         reviewStatus: j['review_status'] as String,
@@ -310,3 +313,6 @@ class Page<T> {
         (j['page'] as Map<String, dynamic>?)?['next_cursor'] as String?,
       );
 }
+
+/// Shown for a scan whose type the AI has not picked yet (auto schema selection).
+const typePending = 'Reading the label…';

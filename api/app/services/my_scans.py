@@ -26,7 +26,7 @@ UnreadableReason = Literal["label_worn", "not_on_nameplate", "covered_or_unreach
 class MyScan(BaseModel):
     scan_id: UUID
     record_no: str
-    equipment_type_name: str
+    equipment_type_name: str | None  # null until the AI has picked it
     location_path: str
     processing_status: str
     review_status: str

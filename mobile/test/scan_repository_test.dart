@@ -7,6 +7,7 @@ import 'package:pixorex_mobile/core/api_client.dart';
 import 'package:pixorex_mobile/core/api_exception.dart';
 import 'package:pixorex_mobile/core/device_id.dart';
 import 'package:pixorex_mobile/core/secure_store.dart';
+import 'package:pixorex_mobile/features/scan/scan_models.dart';
 import 'package:pixorex_mobile/features/scan/scan_repository.dart';
 
 ApiClient clientFor(MockClient m) => ApiClient(
@@ -66,6 +67,16 @@ Map<String, dynamic> scanJson({
     };
 
 void main() {
+  test('GIVEN a scan the AI has not typed yet WHEN read THEN no type id and a pending name', () {
+    final s = Scan.fromJson(scanJson()
+      ..['equipment_type_id'] = null
+      ..['equipment_type_name'] = null
+      ..['contract_id'] = null);
+    expect(s.equipmentTypeId, isNull);
+    expect(s.equipmentTypeName, typePending);
+    expect(s.hasTypeMismatch, isFalse);
+  });
+
   group('ApiClient additions', () {
     test('GIVEN query values WHEN get THEN nulls and empties are left out', () async {
       late Uri seen;

@@ -117,12 +117,9 @@ class CaptureDraft {
 
   static const maxPhotos = 4;
 
-  /// Picked from the label's text by the API after the photos (auto schema selection,
-  /// contract 2.28); known from the start only for a retake, which keeps the old type.
-  EquipmentType? type;
-
-  /// What [type] came from: `matched` an existing type, `created` a new one (2.28).
-  String? typeOutcome;
+  /// Null for a new scan: the worker's one AI call picks the type from the label's text, or
+  /// creates one (auto schema selection). A retake keeps the old scan's type.
+  final EquipmentType? type;
 
   /// The phone's OCR of each photo, in order; sent with upload-complete (2.23).
   List<String>? ocrTexts;
@@ -142,26 +139,6 @@ class CaptureDraft {
   int? sentPhotoCount;
 
   bool get isFull => photos.length >= maxPhotos;
-}
-
-/// Contract 2.28: the type a label's text fits, or the one made for it.
-class SchemaMatch {
-  const SchemaMatch({required this.type, required this.outcome, this.confidence, this.detectedLabel});
-  final EquipmentType type;
-
-  /// `matched` or `created`.
-  final String outcome;
-  final double? confidence;
-  final String? detectedLabel;
-
-  bool get isNew => outcome == 'created';
-
-  factory SchemaMatch.fromJson(Map<String, dynamic> j) => SchemaMatch(
-        type: EquipmentType(typeId: j['equipment_type_id'] as String, name: j['equipment_type_name'] as String),
-        outcome: j['outcome'] as String,
-        confidence: (j['match_confidence'] as num?)?.toDouble(),
-        detectedLabel: j['detected_label'] as String?,
-      );
 }
 
 List<LocationNode> _nodes(Object? raw) =>

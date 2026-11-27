@@ -18,6 +18,10 @@ Flags (FR-4.7; how each applies is our reading, the PRD only names them):
   choice).
 critical_not_found is no longer set: "critical" was removed by the 18 Nov 2026 change
 request (old scans keep it). The field's description goes to the AI with its label and type.
+Auto schema selection (change request of 27 Nov 2026): a scan created without a type has an
+attempt with no contract. One AI call then picks the unit's published type the label fits (at
+MATCH_CONFIDENCE or more) and reads its fields, or designs a new type, which is created and
+published here, and reads that. The scan and the attempt take the type's contract.
 A1 (CONSTITUTION BC-03): prompt, injection defence and attempt budget need human review."""
 
 import asyncio
@@ -36,11 +40,13 @@ from app.core import storage
 from app.core.db import Conn
 from app.repositories import scans as repo
 from app.services import ai_proxy
+from app.services import equipment_types as types
 from app.workers.export_files import storage_config
 from app.workers.settings import WorkerSettings
 
 _log = structlog.get_logger("pixorex.worker.extraction")
 MAX_ATTEMPTS = 3
+MATCH_CONFIDENCE = 0.75  # auto selection: below this the label is a new kind of item (standup)
 NUMBER = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 BOOLEANS = {"true": "true", "false": "false", "yes": "true", "no": "false"}
 
@@ -134,7 +140,7 @@ class Job:
 
     attempt_id: UUID
     attempt_no: int
-    type_name: str
+    type_name: str | None  # None: auto selection, the AI picks the type
     instructions: str | None
     fields: list[dict[str, Any]]
     types: dict[str, UUID]
@@ -143,6 +149,8 @@ class Job:
     files: storage.StorageConfig
     queue_wait_ms: int | None
     ocr_texts: list[str] | None = None  # the phone's OCR text: the AI reads it, not the photos
+    # Auto selection: the unit's published types, each {type_id, name, contract_id, fields}.
+    offered: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +159,7 @@ class Outcome:
 
     status: str
     result: ai_proxy.Extraction | None = None
+    auto: ai_proxy.AutoExtraction | None = None
 
 
 def _log_timing(job: Job, outcome: str, started: float) -> None:
@@ -179,18 +188,25 @@ async def prepare(conn: Conn, settings: WorkerSettings, event: dict[str, Any]) -
     if config is None or files is None:
         # Retried with backoff by the outbox; after the last try the attempt fails.
         raise LookupError("AI or photo storage is not configured (PIXOREX_OPENAI_*, MINIO_*)")
+    offered = None
+    if row["contract_id"] is None:  # auto selection: every published type, with its fields
+        offered = [
+            {**t, "fields": await repo.contract_fields(conn, t["contract_id"])}
+            for t in await repo.published_contracts(conn, row["bu_id"])
+        ]
     return Job(
         attempt_id=row["attempt_id"],
         attempt_no=row["attempt_no"],
         type_name=row["type_name"],
         instructions=row["prompt_instructions"],
-        fields=await repo.contract_fields(conn, row["contract_id"]),
+        fields=[] if offered is not None else await repo.contract_fields(conn, row["contract_id"]),
         types=await repo.published_types(conn, row["bu_id"]),
         photo_keys=[p["object_key"] for p in await repo.photos(conn, row["scan_id"])],
         config=config,
         files=files,
         queue_wait_ms=event.get("waited_ms"),
         ocr_texts=event["payload"].get("ocr_texts") or None,
+        offered=offered,
     )
 
 
@@ -211,11 +227,22 @@ async def call(settings: WorkerSettings, job: Job) -> Outcome:
             asyncio.timeout(settings.ai_timeout_s + DEADLINE_MARGIN_S),  # ends before the lease
             httpx.AsyncClient() as http,
         ):
+            if job.offered is not None:
+                auto = await ai_proxy.extract_auto(
+                    http,
+                    job.config,
+                    photos=photos,
+                    label_texts=job.ocr_texts,
+                    types=job.offered,
+                )
+                outcome = Outcome("succeeded", auto=auto)
+                _log_timing(job, outcome.status, started)
+                return outcome
             result = await ai_proxy.extract(
                 http,
                 job.config,
                 photos=photos,
-                type_name=job.type_name,
+                type_name=job.type_name or "",
                 fields=job.fields,
                 type_names=sorted(job.types),
                 extra_instructions=job.instructions,
@@ -242,6 +269,9 @@ async def finish(conn: Conn, event: dict[str, Any], job: Job, outcome: Outcome) 
     if row["review_status"] != "draft" or row["processing_status"] != "extracting":
         await repo.finish_attempt(conn, row["attempt_id"], status="failed")
         return  # discarded or closed during the call: nothing to save
+    if outcome.auto is not None:
+        await _finish_auto(conn, event, job, row, outcome.auto)
+        return
     result = outcome.result
     if result is None:
         await _end_without_values(conn, row, outcome.status)
@@ -260,18 +290,7 @@ async def finish(conn: Conn, event: dict[str, Any], job: Job, outcome: Outcome) 
         _log.warning("extraction_nothing_read", attempt_no=job.attempt_no)
         await _end_without_values(conn, row, "failed")
         return
-    for field, value, fits in checked:
-        item = result.fields.get(field["field_key"], {})
-        confidence = item.get("confidence")
-        await repo.save_ai_value(
-            conn,
-            tenant_id=event["tenant_id"],
-            attempt_id=job.attempt_id,
-            field_id=field["id"],
-            value=value,
-            confidence=confidence,
-            flags=flags_for(field, value, confidence, fits),
-        )
+    await _save_values(conn, event, job.attempt_id, checked, result.fields)
     await repo.finish_attempt(
         conn,
         job.attempt_id,
@@ -279,6 +298,91 @@ async def finish(conn: Conn, event: dict[str, Any], job: Job, outcome: Outcome) 
         detected_label=result.detected_label,
         suggested_type_id=suggested_id,
         suggestion_confidence=result.type_confidence,
+        tokens_in=result.tokens_in,
+        tokens_out=result.tokens_out,
+    )
+    await repo.set_processing(conn, row["scan_id"], "ready_to_review")
+
+
+async def _save_values(
+    conn: Conn,
+    event: dict[str, Any],
+    attempt_id: UUID,
+    checked: list[tuple[dict[str, Any], str | None, bool]],
+    answers: dict[str, dict[str, Any]],
+) -> None:
+    """One ai_field_value per field of the contract, with its flags (insert-only)."""
+    for field, value, fits in checked:
+        confidence = answers.get(field["field_key"], {}).get("confidence")
+        await repo.save_ai_value(
+            conn,
+            tenant_id=event["tenant_id"],
+            attempt_id=attempt_id,
+            field_id=field["id"],
+            value=value,
+            confidence=confidence,
+            flags=flags_for(field, value, confidence, fits),
+        )
+
+
+async def _finish_auto(
+    conn: Conn,
+    event: dict[str, Any],
+    job: Job,
+    row: dict[str, Any],
+    result: ai_proxy.AutoExtraction,
+) -> None:
+    """Auto selection: the matched type, or the new type made now; then its values."""
+    offered = job.offered or []
+    chosen = next((t for t in offered if t["name"] == result.matched_type), None)
+    if chosen is not None and (result.confidence or 0) >= MATCH_CONFIDENCE:
+        type_id, contract_id, fields = chosen["type_id"], chosen["contract_id"], chosen["fields"]
+        answers = result.fields
+    else:
+        new = result.new_fields
+        if not result.new_type_name or all(f["value"] is None for f in new):
+            # No type fits and nothing could be read to design one: Retry or Retake.
+            _log.warning("extraction_nothing_read", attempt_no=job.attempt_no, auto=True)
+            await _end_without_values(conn, row, "failed")
+            return
+        made = await types.create_discovered(
+            conn,
+            tenant_id=event["tenant_id"],
+            bu_id=row["bu_id"],
+            user_id=row["technician_id"],
+            name=result.new_type_name,
+            fields=[
+                types.FieldInput(
+                    label=f["label"],
+                    data_type=f["data_type"],
+                    is_required=False,
+                    description=f["description"],
+                )
+                for f in new
+            ],
+        )
+        type_id, contract_id = made["type_id"], made["contract_id"]
+        fields = await repo.contract_fields(conn, contract_id)
+        by_label = {_same_name(f["label"]): f for f in new}
+        answers = {fd["field_key"]: by_label.get(_same_name(fd["label"]), {}) for fd in fields}
+    checked = [
+        (field, *checked_value(field, answers.get(field["field_key"], {}).get("value")))
+        for field in fields
+    ]
+    if fields and all(value is None for _, value, _ in checked):
+        _log.warning("extraction_nothing_read", attempt_no=job.attempt_no, auto=True)
+        await _end_without_values(conn, row, "failed")
+        return
+    await repo.set_type(conn, row["scan_id"], type_id, contract_id)
+    await repo.set_attempt_contract(conn, job.attempt_id, contract_id)
+    await _save_values(conn, event, job.attempt_id, checked, answers)
+    await repo.finish_attempt(
+        conn,
+        job.attempt_id,
+        status="succeeded",
+        detected_label=result.detected_label,
+        suggested_type_id=type_id,
+        suggestion_confidence=result.confidence,
         tokens_in=result.tokens_in,
         tokens_out=result.tokens_out,
     )

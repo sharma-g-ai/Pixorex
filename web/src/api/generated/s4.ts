@@ -551,7 +551,7 @@ export interface components {
         MyScan: {
             scan_id: components["schemas"]["Uuid"];
             record_no: string;
-            equipment_type_name: string;
+            equipment_type_name: string | null;
             location_path: string;
             processing_status: string;
             review_status: string;
@@ -815,7 +815,7 @@ export interface components {
             scan_id: components["schemas"]["Uuid"];
             record_no: string;
             bu_name: string;
-            equipment_type_name: string;
+            equipment_type_name: string | null;
             captured_by_name: string;
             location_path: string;
             review_status: string;

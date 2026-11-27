@@ -28,12 +28,10 @@ class ScanUploader {
         ..sentScanId = null;
     }
 
-    final type = draft.type;
-    if (type == null) throw StateError('the type is picked before the scan is sent');
     final scan = await _scans.createScan(
       buId: buId,
       clientCaptureId: draft.clientCaptureId,
-      equipmentTypeId: type.typeId,
+      equipmentTypeId: draft.type?.typeId,
       locationNodeId: locationNodeId,
       photoCount: draft.photos.length,
       capturedAt: draft.capturedAt,

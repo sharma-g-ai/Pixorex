@@ -53,7 +53,7 @@ class ScanRow(BaseModel):
     scan_id: UUID
     record_no: str
     bu_name: str
-    equipment_type_name: str
+    equipment_type_name: str | None
     captured_by_name: str
     location_path: str
     review_status: str

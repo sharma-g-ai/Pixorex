@@ -51,7 +51,7 @@ class ScanRepository {
   Future<Scan> createScan({
     required String buId,
     required String clientCaptureId,
-    required String equipmentTypeId,
+    String? equipmentTypeId,
     required String locationNodeId,
     required int photoCount,
     required DateTime capturedAt,
@@ -62,7 +62,7 @@ class ScanRepository {
         idempotencyKey: clientCaptureId,
         body: {
           'client_capture_id': clientCaptureId,
-          'equipment_type_id': equipmentTypeId,
+          'equipment_type_id': ?equipmentTypeId, // left out: the AI picks the type
           'location_node_id': locationNodeId,
           'photo_count': photoCount,
           'captured_at': capturedAt.toUtc().toIso8601String(),
@@ -77,12 +77,9 @@ class ScanRepository {
         headers: {'Content-Type': 'image/jpeg', 'Content-Digest': contentDigest(jpeg)},
       );
 
-  /// Contract 2.28: the type the label's OCR text fits; the API makes a new one if none does.
-  Future<SchemaMatch> matchSchema(String buId, List<String> ocrTexts) async => SchemaMatch.fromJson(
-      await _api.post('/business-units/$buId/schema-matches', body: {'ocr_texts': ocrTexts}));
-
   /// Contract 2.23: queues the AI extraction (the API writes the outbox event). Safe to repeat.
-  /// With [ocrTexts] the AI reads the text, not the photos.
+  /// With [ocrTexts] the AI reads the text, not the photos; for a scan without a type the
+  /// same one call also picks (or creates) the type.
   Future<void> confirmUpload(String scanId, {List<String>? ocrTexts}) => _api.post(
         '/scans/$scanId/upload-complete',
         body: ocrTexts == null ? null : {'ocr_texts': ocrTexts},

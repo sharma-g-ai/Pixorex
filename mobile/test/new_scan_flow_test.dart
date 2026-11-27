@@ -5,23 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:pixorex_mobile/features/scan/location_pick.dart';
 
-import 'auth_flow_test.dart' show FakeLabelReader, Rig, json, meJson, problem, pumpApp;
+import 'auth_flow_test.dart' show FakeLabelReader, Rig, json, meJson, pumpApp;
 import 'location_screen_test.dart' show treeJson;
 import 'photo_set_screen_test.dart' show FakePhotoSource, jpeg;
 import 'scan_uploader_test.dart' show FakeCaptureApi;
 
-/// Everything the technician app calls in this flow. The label matches the unit's
-/// "AC Generator Nameplate" unless [match] says otherwise.
+/// Everything the technician app calls in this flow.
 class FlowApi extends FakeCaptureApi {
-  Map<String, dynamic> match = {
-    'equipment_type_id': 't-AC Generator Nameplate',
-    'equipment_type_name': 'AC Generator Nameplate',
-    'outcome': 'matched',
-    'match_confidence': 0.93,
-    'detected_label': 'Generator plate',
-  };
-  http.Response? matchProblem;
-  final matchBodies = <Map<String, dynamic>>[];
   final confirmBodies = <Object?>[];
 
   @override
@@ -30,11 +20,6 @@ class FlowApi extends FakeCaptureApi {
     if (p.endsWith('/me')) return json(meJson());
     if (p.endsWith('/me/scans')) return json({'items': [], 'page': {'next_cursor': null}});
     if (p.endsWith('/locations/published')) return json(treeJson);
-    if (p.endsWith('/schema-matches')) {
-      calls.add('POST /schema-matches');
-      matchBodies.add(jsonDecode((r as http.Request).body) as Map<String, dynamic>);
-      return matchProblem ?? json(match);
-    }
     if (p.endsWith('/upload-complete')) {
       final body = (r as http.Request).body;
       confirmBodies.add(body.isEmpty ? null : jsonDecode(body));
@@ -103,9 +88,8 @@ void main() {
     ]);
     expect(api.bodies.single['client_capture_id'], api.keys.single);
     expect(api.bodies.single['location_node_id'], 'A');
-    expect(api.bodies.single['equipment_type_id'], 't-AC Generator Nameplate'); // picked by the API
-    // The text of both photos picked the type, and goes with upload-complete for extraction.
-    expect(api.matchBodies.single, {'ocr_texts': ['LABEL TEXT 1', 'LABEL TEXT 2']});
+    // No type: the worker's one AI call picks it from the text sent with upload-complete.
+    expect(api.bodies.single.containsKey('equipment_type_id'), isFalse);
     expect(api.confirmBodies.single, {'ocr_texts': ['LABEL TEXT 1', 'LABEL TEXT 2']});
 
     expect(find.text('Scan queued — extracting in background'), findsOneWidget);
@@ -165,40 +149,12 @@ void main() {
     expect(api.capture, isEmpty);
   });
 
-  testWidgets('GIVEN the type is picked WHEN on the location screen THEN it shows the type', (t) async {
-    await openNewScan(t);
-    await takeTwoPhotosAndChooseBin05A(t);
-    expect(find.text('AC Generator Nameplate'), findsOneWidget);
-  });
-
-  testWidgets('GIVEN a label of a new kind WHEN Next is pressed THEN the new type is used and marked new',
+  testWidgets('GIVEN a new scan WHEN on the location screen THEN it says the type comes from the label',
       (t) async {
     final (_, api, _) = await openNewScan(t);
-    api.match = {
-      'equipment_type_id': 't-paint',
-      'equipment_type_name': 'Paint can',
-      'outcome': 'created',
-      'match_confidence': null,
-      'detected_label': 'Paint can label',
-    };
     await takeTwoPhotosAndChooseBin05A(t);
-    expect(find.text('Paint can · new type'), findsOneWidget);
-    await t.tap(find.text('Submit scan'));
-    await t.pumpAndSettle();
-    expect(api.bodies.single['equipment_type_id'], 't-paint');
-  });
-
-  testWidgets('GIVEN Next is pressed again with the same photos THEN the type is not asked for twice', (t) async {
-    final (_, api, _) = await openNewScan(t);
-    await takeTwoPhotos(t);
-    await t.tap(find.text('Next · 2 photos'));
-    await t.pumpAndSettle();
-    await t.pageBack();
-    await t.pumpAndSettle();
-    await t.tap(find.text('Next · 2 photos'));
-    await t.pumpAndSettle();
-    expect(find.text('Choose location'), findsOneWidget);
-    expect(api.matchBodies, hasLength(1)); // no second new type for the same label
+    expect(find.text('Type picked from the label'), findsOneWidget);
+    expect(api.calls.where((c) => c.contains('equipment-types')), isEmpty); // no type list to load
   });
 
   testWidgets('GIVEN nothing is read from the photos WHEN Next is pressed THEN a message, and the API is not asked',
@@ -209,17 +165,6 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('No text could be read. Retake the photos closer to the label.'), findsOneWidget);
     expect(find.text('Choose location'), findsNothing);
-    expect(api.matchBodies, isEmpty);
-  });
-
-  testWidgets('GIVEN the API cannot tell what the label is WHEN Next is pressed THEN its message is shown',
-      (t) async {
-    final (_, api, _) = await openNewScan(t);
-    api.matchProblem = problem(422, 'label-not-read');
-    await takeTwoPhotos(t);
-    await t.tap(find.text('Next · 2 photos'));
-    await t.pumpAndSettle();
-    expect(find.text('detail for label-not-read'), findsOneWidget);
-    expect(find.text('Choose location'), findsNothing);
+    expect(api.capture, isEmpty);
   });
 }

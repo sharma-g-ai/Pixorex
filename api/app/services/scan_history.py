@@ -84,7 +84,7 @@ async def get(session: Session, scan_id: UUID) -> ScanHistory:
             kind="captured",
             at=row["captured_at"],
             title=f"Scanned by {_who(captured_by, owner, me)}",
-            detail=f"{row['equipment_type_name']} · {row['location_path']}",
+            detail=f"{row['equipment_type_name'] or 'Type pending'} · {row['location_path']}",
         )
     )
     if related["replaces"]:

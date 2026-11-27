@@ -16,9 +16,10 @@ import 'scan_repository.dart';
 import 'scan_uploader.dart';
 
 /// The online capture flow (design 30-46): New scan → photos → the label is read on the
-/// phone (ML Kit) and its type picked from the text (auto schema selection, contract 2.28)
-/// → location → Submit scan, then back to New scan for the next item. The worker fills the
-/// fields from the same text in the background; results come back through Home and My Scans.
+/// phone (ML Kit) → location → Submit scan, then back to New scan for the next item. The scan
+/// is sent without a type with the label's text: one AI call in the worker picks the type (or
+/// creates one) and fills its fields (auto schema selection). Results come back through Home
+/// and My Scans, with the type the AI picked.
 class NewScanFlow extends StatefulWidget {
   const NewScanFlow({
     super.key,
@@ -113,30 +114,19 @@ class _NewScanFlowState extends State<NewScanFlow> {
     ));
   }
 
-  /// Reads every photo with ML Kit, then asks the API which type the text fits (2.28); the
-  /// API makes a new type when none does. A retake keeps its type and only reads the text.
-  /// Pressing Next again with the same photos does not ask again (no second new type).
+  /// Reads the text on every photo with ML Kit; it goes with upload-complete (2.23).
   Future<void> _identify(CaptureDraft draft, ModalRoute<dynamic> newScan) async {
     final nav = Navigator.of(context);
     showDialog<void>(context: context, barrierDismissible: false, builder: (_) => const _ReadingLabel());
     String? problem;
     try {
       final texts = [for (final photo in draft.photos) await _reader.read(photo)];
-      final same = draft.ocrTexts != null && _sameTexts(draft.ocrTexts!, texts);
-      draft.ocrTexts = texts;
-      if (widget.retakeOf == null && !(same && draft.type != null)) {
-        if (texts.every((t) => t.trim().isEmpty)) {
-          throw const LabelReadException('No text could be read. Retake the photos closer to the label.');
-        }
-        final match = await widget.scans.matchSchema(widget.buId, texts);
-        draft
-          ..type = match.type
-          ..typeOutcome = match.outcome;
+      if (texts.every((t) => t.trim().isEmpty)) {
+        throw const LabelReadException('No text could be read. Retake the photos closer to the label.');
       }
+      draft.ocrTexts = texts;
     } on LabelReadException catch (e) {
       problem = e.message;
-    } on ApiException catch (e) {
-      problem = e.isNetwork ? "Couldn't reach Pixorex. Check your connection and tap Next again." : e.message;
     }
     if (!mounted) return;
     nav.pop(); // the "Reading the label" dialog
@@ -147,9 +137,6 @@ class _NewScanFlowState extends State<NewScanFlow> {
     _confirmLocation(draft, newScan);
   }
 
-  static bool _sameTexts(List<String> a, List<String> b) =>
-      a.length == b.length && [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((x) => x);
-
   void _confirmLocation(CaptureDraft draft, ModalRoute<dynamic> newScan) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => LocationScreen(
@@ -158,7 +145,7 @@ class _NewScanFlowState extends State<NewScanFlow> {
         buId: widget.buId,
         unitName: widget.unitName,
         tenantName: widget.tenantName,
-        typeName: draft.typeOutcome == 'created' ? '${draft.type!.name} · new type' : draft.type!.name,
+        typeName: draft.type?.name ?? 'Type picked from the label',
         photoCount: draft.photos.length,
         thumbnail: Image.memory(draft.photos.first, fit: BoxFit.cover),
         startAtNodeId: widget.retakeOf?.locationNodeId,
@@ -212,11 +199,13 @@ class RetakeOf {
   const RetakeOf({required this.scanId, required this.name, required this.type, this.locationNodeId});
   final String scanId;
   final String name;
-  final EquipmentType type;
+
+  /// Null when the old scan failed before the AI picked its type: the new one is picked again.
+  final EquipmentType? type;
   final String? locationNodeId;
 }
 
-/// Shown while the phone reads the label and the API picks its type (a few seconds).
+/// Shown while the phone reads the label (on the phone, about a second a photo).
 class _ReadingLabel extends StatelessWidget {
   const _ReadingLabel();
 
@@ -227,7 +216,7 @@ class _ReadingLabel extends StatelessWidget {
           content: Row(children: [
             SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
             SizedBox(width: 16),
-            Expanded(child: Text('Reading the label and picking its type…')),
+            Expanded(child: Text('Reading the label…')),
           ]),
         ),
       );

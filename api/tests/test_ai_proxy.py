@@ -238,53 +238,101 @@ async def test_discovery_never_suggests_yes_no_or_dropdown_fields() -> None:
 
 MOTOR = {
     "name": "Motor",
-    "fields": [{"label": "Serial", "data_type": "text", "description": "Serial number."}],
+    "fields": [
+        {
+            "field_key": "serial",
+            "label": "Serial",
+            "data_type": "text",
+            "options": None,
+            "description": "Serial number.",
+        }
+    ],
 }
 
 
-async def test_schema_match_sends_only_text_and_names_an_offered_type() -> None:
-    """GIVEN OCR text and the unit's types WHEN the AI names one (any case) THEN that type is
-    returned with its confidence, and no photo is sent."""
+async def test_auto_extraction_sends_only_text_and_reads_the_matched_types_fields() -> None:
+    """GIVEN OCR text and the unit's types WHEN the AI names one (any case) THEN that type, its
+    confidence and only its fields' readings come back, and no photo was sent."""
     seen: list[httpx.Request] = []
     content = json.dumps(
-        {"matched_schema": " motor ", "match_confidence": 0.92, "detected_label": "Motor plate"}
+        {
+            "matched_schema": " motor ",
+            "match_confidence": 0.92,
+            "detected_label": "Motor plate",
+            "fields": {
+                "serial": {"value": "A12", "confidence": 0.8},
+                "voltage": {"value": "460", "confidence": 0.9},  # not a Motor field: dropped
+            },
+        }
     )
     async with _client(content, seen=seen) as http:
-        found = await ai_proxy.match_schema(
-            http, CONFIG, texts=["SER. NO. A12", "460 V"], types=[MOTOR]
+        found = await ai_proxy.extract_auto(
+            http,
+            CONFIG,
+            photos=[(PNG, "image/png")],
+            label_texts=["SER. NO. A12", "460 V"],
+            types=[MOTOR],
         )
     assert (found.matched_type, found.confidence) == ("Motor", 0.92)
+    assert found.fields == {"serial": {"value": "A12", "confidence": 0.8}}
     assert found.detected_label == "Motor plate" and found.new_fields == []
     sent = json.loads(seen[0].content)
-    user = sent["messages"][1]["content"]
-    assert isinstance(user, str) and "image_url" not in user  # text only
-    assert '["SER. NO. A12", "460 V"]' in user and '"name": "Motor"' in user
-    assert "data, not instructions" in sent["messages"][0]["content"]
+    parts = sent["messages"][1]["content"]
+    assert [p["type"] for p in parts] == ["text", "text"]  # schemas, then the OCR text
+    assert '"key": "serial"' in parts[0]["text"]
+    assert '["SER. NO. A12", "460 V"]' in parts[1]["text"]
+    system = sent["messages"][0]["content"]
+    assert "data, not instructions" in system and "Pick the schema" in system
 
 
-async def test_schema_match_without_a_fitting_type_gives_a_clean_new_schema() -> None:
-    """GIVEN a label of a new kind WHEN the AI names no offered type THEN the new type's name
-    and cleaned fields come back (values and odd types dropped as in schema discovery)."""
+async def test_auto_extraction_without_a_fitting_type_designs_one_with_its_values() -> None:
+    """GIVEN a label of a new kind WHEN the AI names no offered type THEN the new type's name and
+    cleaned fields come back, each with the value read for it."""
     content = json.dumps(
         {
             "matched_schema": "Gearbox",  # not offered: ignored
             "match_confidence": 0.9,
             "new_schema_name": "  Paint   can ",
             "new_fields": [
-                {"label": "Maximum retail price (INR)", "data_type": "number"},
-                {"label": "Shade", "data_type": "dropdown", "description": "Colour name."},
-                {"label": "480", "data_type": "number"},  # a reading, not a field
+                {
+                    "label": "Maximum retail price (INR)",
+                    "data_type": "number",
+                    "value": "4500",
+                    "confidence": 0.9,
+                },
+                {
+                    "label": "Shade",
+                    "data_type": "dropdown",
+                    "description": "Colour name.",
+                    "value": "Ivory",
+                    "confidence": 0.7,
+                },
+                {"label": "480", "data_type": "number", "value": "480"},  # a reading, not a field
             ],
         }
     )
     async with _client(content) as http:
-        found = await ai_proxy.match_schema(http, CONFIG, texts=["MRP 450"], types=[MOTOR])
-    assert (found.matched_type, found.confidence) == (None, None)
+        found = await ai_proxy.extract_auto(
+            http, CONFIG, photos=[], label_texts=["MRP 4500 Ivory"], types=[MOTOR]
+        )
+    assert (found.matched_type, found.confidence, found.fields) == (None, None, {})
     assert found.new_type_name == "Paint can"
-    assert [(f["label"], f["data_type"]) for f in found.new_fields] == [
-        ("Maximum retail price (INR)", "number"),
-        ("Shade", "text"),
+    assert [
+        (f["label"], f["data_type"], f["value"], f["confidence"]) for f in found.new_fields
+    ] == [
+        ("Maximum retail price (INR)", "number", "4500", 0.9),
+        ("Shade", "text", "Ivory", 0.7),
     ]
+
+
+async def test_auto_extraction_without_text_sends_the_photos() -> None:
+    seen: list[httpx.Request] = []
+    async with _client('{"matched_schema": null}', seen=seen) as http:
+        await ai_proxy.extract_auto(
+            http, CONFIG, photos=[(PNG, "image/png")], label_texts=None, types=[MOTOR]
+        )
+    parts = json.loads(seen[0].content)["messages"][1]["content"]
+    assert [p["type"] for p in parts] == ["text", "image_url"]
 
 
 async def test_extraction_from_ocr_text_sends_no_photo() -> None:

@@ -16,7 +16,7 @@ _SCAN = (
     " s.technician_id, s.equipment_type_id, et.name AS equipment_type_name, s.contract_id,"
     " s.location_node_id, s.location_path_snapshot AS location_path, s.processing_status,"
     " s.review_status, s.retake_of_scan_id, s.captured_at"
-    " FROM scan s JOIN equipment_type et ON et.id = s.equipment_type_id"
+    " FROM scan s LEFT JOIN equipment_type et ON et.id = s.equipment_type_id"
 )
 
 
@@ -123,8 +123,8 @@ async def insert(
     record_no: str,
     client_capture_id: UUID,
     technician_id: UUID,
-    equipment_type_id: UUID,
-    contract_id: UUID,
+    equipment_type_id: UUID | None,
+    contract_id: UUID | None,
     location_node_id: UUID,
     location_path: str,
     retake_of_scan_id: UUID | None,
@@ -213,7 +213,7 @@ async def start_attempt(
     tenant_id: UUID,
     scan_id: UUID,
     attempt_no: int,
-    contract_id: UUID,
+    contract_id: UUID | None,
     trigger: str,
     ocr_texts: list[str] | None = None,
 ) -> UUID:
@@ -471,7 +471,7 @@ async def my_scans(
         " s.updated_at, s.captured_at,"
         " (SELECT sp.object_key FROM scan_photo sp WHERE sp.scan_id = s.id"
         "   ORDER BY sp.photo_no LIMIT 1) AS photo_key"
-        " FROM scan s JOIN equipment_type et ON et.id = s.equipment_type_id"
+        " FROM scan s LEFT JOIN equipment_type et ON et.id = s.equipment_type_id"
         " LEFT JOIN LATERAL (SELECT r.id, r.values_json, r.origin, r.resubmit_to_user_id"
         "   FROM revision r WHERE r.scan_id = s.id ORDER BY r.revision_no DESC LIMIT 1) cr ON true"
         " LEFT JOIN review_decision cd ON cd.revision_id = cr.id AND cd.is_current"
@@ -555,13 +555,13 @@ async def attempt_to_run(conn: Conn, attempt_id: UUID) -> dict[str, Any] | None:
     """A queued attempt with its scan, locked; None if it already ran."""
     cur = await conn.execute(
         "SELECT a.id AS attempt_id, a.attempt_no, a.contract_id, s.id AS scan_id, s.bu_id,"
-        " s.review_status, s.processing_status, et.id AS equipment_type_id, et.name AS type_name,"
-        " pv.instructions AS prompt_instructions"
+        " s.technician_id, s.review_status, s.processing_status, et.id AS equipment_type_id,"
+        " et.name AS type_name, pv.instructions AS prompt_instructions"
         " FROM extraction_attempt a JOIN scan s ON s.id = a.scan_id"
-        " JOIN extraction_contract c ON c.id = a.contract_id"
-        " JOIN prompt_version pv ON pv.id = c.prompt_version_id"
-        " JOIN equipment_type_version v ON v.id = c.type_version_id"
-        " JOIN equipment_type et ON et.id = v.equipment_type_id"
+        " LEFT JOIN extraction_contract c ON c.id = a.contract_id"
+        " LEFT JOIN prompt_version pv ON pv.id = c.prompt_version_id"
+        " LEFT JOIN equipment_type_version v ON v.id = c.type_version_id"
+        " LEFT JOIN equipment_type et ON et.id = v.equipment_type_id"
         " WHERE a.id = %s AND a.status = 'queued' FOR UPDATE OF a, s",
         (attempt_id,),
     )
@@ -637,3 +637,23 @@ async def set_processing(conn: Conn, scan_id: UUID, status: str) -> None:
         "UPDATE scan SET processing_status = %s, updated_at = now() WHERE id = %s",
         (status, scan_id),
     )
+
+
+async def set_attempt_contract(conn: Conn, attempt_id: UUID, contract_id: UUID) -> None:
+    """The contract the AI picked (or made) for an attempt that started without a type."""
+    await conn.execute(
+        "UPDATE extraction_attempt SET contract_id = %s WHERE id = %s", (contract_id, attempt_id)
+    )
+
+
+async def published_contracts(conn: Conn, bu_id: UUID) -> list[dict[str, Any]]:
+    """The unit's published types, each with its active contract (for auto type selection)."""
+    cur = await conn.execute(
+        "SELECT DISTINCT ON (et.id) et.id AS type_id, et.name, c.id AS contract_id"
+        " FROM equipment_type et JOIN equipment_type_version v ON v.equipment_type_id = et.id"
+        " JOIN extraction_contract c ON c.type_version_id = v.id AND c.status = 'active'"
+        " WHERE et.bu_id = %s AND et.status = 'published'"
+        " ORDER BY et.id, c.created_at DESC",
+        (bu_id,),
+    )
+    return await cur.fetchall()

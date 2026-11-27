@@ -105,7 +105,7 @@ async def scans(
         " (SELECT e.reason FROM escalation e WHERE e.scan_id = s.id AND e.resolved_at IS NULL"
         "   ORDER BY e.escalated_at LIMIT 1) AS escalation_reason"
         " FROM scan s JOIN business_unit b ON b.id = s.bu_id"
-        " JOIN equipment_type et ON et.id = s.equipment_type_id"
+        " LEFT JOIN equipment_type et ON et.id = s.equipment_type_id"
         " JOIN app_user tech ON tech.id = s.technician_id"
         " LEFT JOIN LATERAL (SELECT r.* FROM revision r WHERE r.scan_id = s.id"
         "   ORDER BY r.revision_no DESC LIMIT 1) cr ON true"

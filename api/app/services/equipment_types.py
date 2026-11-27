@@ -10,6 +10,7 @@ from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field, ValidationError
 
 from app.auth.context import Session
+from app.core.db import Conn
 from app.core.paging import PageInfo, decode_cursor, encode_cursor
 from app.core.problems import ProblemError
 from app.repositories import audit
@@ -487,49 +488,72 @@ async def suggest_fields(
     return Suggestions(suggested_fields=[SuggestedField(**f) for f in fields])
 
 
-async def create_from_scan(
-    session: Session, bu_id: UUID, *, name: str, fields: list[FieldInput]
-) -> tuple[UUID, str]:
-    """A type discovered from a technician's scan (auto schema selection, standup 26 Nov 2026):
-    created with the AI's fields and published at once, so the scan can pin its contract.
-    The caller checks the technician's role. A taken name gets a number (Paint can 2).
-    Returns (type id, name)."""
+async def create_discovered(
+    conn: Conn,
+    *,
+    tenant_id: UUID,
+    bu_id: UUID,
+    user_id: UUID,
+    name: str,
+    fields: list[FieldInput],
+) -> dict[str, Any]:
+    """A type the AI designed from a technician's scan (auto schema selection, change request
+    of 27 Nov 2026): created with its fields and published at once, so the scan gets its
+    contract. Runs in the extraction worker, so there is no session: [user_id] is the
+    technician, named in the audit. A taken name gets a number (Paint can 2).
+    Returns {type_id, name, contract_id}."""
     if not fields:
         raise ValueError("a discovered type needs fields")
-    rows = await repo.page(session.conn, bu_id=bu_id, status=None, after=None, limit=10_000)
+    rows = await repo.page(conn, bu_id=bu_id, status=None, after=None, limit=10_000)
     taken = {_clean_name(r["name"]).casefold() for r in rows}
     base = _clean_name(name)[:90]
     unique, n = base, 2
     while unique.casefold() in taken:
         unique, n = f"{base} {n}", n + 1
-    process_id = await repo.default_process(session.conn, bu_id)
-    prompt_id = await repo.current_prompt_version(session.conn)
+    process_id = await repo.default_process(conn, bu_id)
+    prompt_id = await repo.current_prompt_version(conn)
     if process_id is None or prompt_id is None:
-        raise ProblemError(
-            409, "no-prompt-version", "New types can't be set up yet: ask your BU Admin."
-        )
+        raise LookupError("no default process or prompt version to publish a discovered type")
     type_id = await repo.create(
-        session.conn,
-        tenant_id=session.caller.tenant_id,
+        conn,
+        tenant_id=tenant_id,
         bu_id=bu_id,
         process_id=process_id,
         name=unique,
         created_via="ai_assist",
         copied_from=None,
     )
-    row = await repo.one(session.conn, type_id)
+    row = await repo.one(conn, type_id)
     if row is None:
-        raise RuntimeError("the new type is not visible to its creator")
-    for field in fields:
-        await _insert_field(session, row["version_id"], field, "ai_suggested")
-    await repo.publish(
-        session.conn,
-        tenant_id=session.caller.tenant_id,
+        raise RuntimeError("the new type is not visible")
+    keys: set[str] = set()
+    for order, field in enumerate(fields, start=1):
+        values = _field_values(field)
+        key = _field_key(values["label"], keys)
+        keys.add(key)
+        await repo.add_field(
+            conn,
+            tenant_id=tenant_id,
+            version_id=row["version_id"],
+            values={**values, "field_key": key, "sort_order": order, "origin": "ai_suggested"},
+        )
+    done = await repo.publish(
+        conn,
+        tenant_id=tenant_id,
         type_id=type_id,
         version_id=row["version_id"],
         prompt_id=prompt_id,
-        user_id=session.caller.user_id,
+        user_id=user_id,
     )
-    summary = f"Created and published equipment type {unique} from a scan (AI)"
-    await _audit(session, bu_id, "equipment_type.created", summary, type_id)
-    return type_id, unique
+    await audit.record(
+        conn,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        bu_id=bu_id,
+        category="equipment_types",
+        action="equipment_type.created",
+        summary=f"Created and published equipment type {unique} from a scan (AI)",
+        object_type="equipment_type",
+        object_id=type_id,
+    )
+    return {"type_id": type_id, "name": unique, "contract_id": done["contract_id"]}

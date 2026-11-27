@@ -21,6 +21,7 @@ from app.auth.context import Session
 from app.core import storage as object_storage
 from app.core.problems import ProblemError
 from app.core.storage import StorageConfig
+from app.repositories import equipment_types as types_repo
 from app.repositories import scans as repo
 
 MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 2 MB (Release Plan S2)
@@ -39,7 +40,7 @@ FlagReason = Literal[
 
 class ScanCreate(BaseModel):
     client_capture_id: UUID
-    equipment_type_id: UUID
+    equipment_type_id: UUID | None = None  # left out: the AI picks it from the label
     location_node_id: UUID
     photo_count: int = Field(ge=1, le=4)
     captured_at: AwareDatetime  # with its UTC offset, as the contract's timestamps are
@@ -96,9 +97,9 @@ class Scan(BaseModel):
     scan_id: UUID
     record_no: str
     bu_id: UUID
-    equipment_type_id: UUID
-    equipment_type_name: str
-    contract_id: UUID
+    equipment_type_id: UUID | None  # null until the AI has picked the type (auto selection)
+    equipment_type_name: str | None
+    contract_id: UUID | None
     location_node_id: UUID
     location_path: str
     processing_status: ProcessingStatus
@@ -188,11 +189,19 @@ async def create(
             )
         return await _view(session, existing, storage), False
 
-    kind = await repo.published_type(session.conn, bu_id, body.equipment_type_id)
-    if kind is None:
-        raise ProblemError(
-            409, "type-not-published", "This equipment type isn't published in this unit."
-        )
+    if body.equipment_type_id is None:
+        # Auto schema selection: the AI picks the type from the label in the worker.
+        process_id = await types_repo.default_process(session.conn, bu_id)
+        if process_id is None:
+            raise ProblemError(404, "not-found")
+        kind: dict[str, Any] = {"process_id": process_id, "contract_id": None}
+    else:
+        found_kind = await repo.published_type(session.conn, bu_id, body.equipment_type_id)
+        if found_kind is None:
+            raise ProblemError(
+                409, "type-not-published", "This equipment type isn't published in this unit."
+            )
+        kind = found_kind
     path = await repo.published_node_path(session.conn, bu_id, body.location_node_id)
     if path is None:
         raise ProblemError(
