@@ -1,0 +1,29 @@
+# Auto schema selection (experiment build, Nov 2026): use the LOCAL vision model instead of
+# OpenAI. Start the local AI server on this machine first (local_ai/README.md), then:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local-ai.yml up -d --build
+#
+# No OpenAI key is used: the AI proxy's OpenAI-style calls go to local_ai/server.py.
+# The key below is a placeholder the local server ignores (the worker only checks one is set).
+x-local-ai: &local-ai
+  PIXOREX_OPENAI_URL: http://host.docker.internal:8800/v1
+  PIXOREX_OPENAI_API_KEY: local-model-no-key
+  PIXOREX_OPENAI_MODEL: qwen3-vl-4b-int4-local
+  # Two model calls per scan (select the type, then extract) at about 20-60 s each on a
+  # laptop GPU: the whole call may take minutes.
+  PIXOREX_AI_TIMEOUT_S: 300
+
+services:
+  extraction-worker:
+    environment:
+      <<: *local-ai
+      PIXOREX_EXTRACTION_CONCURRENCY: 1   # one model on one GPU: one scan at a time
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 360s
+
+  api:
+    environment:
+      <<: *local-ai   # AI-assisted type drafts (BU Admin) use the local model too
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

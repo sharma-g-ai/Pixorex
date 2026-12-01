@@ -40,6 +40,11 @@ class EquipmentType {
   final String name;
   final List<TypeField> fields;
 
+  /// AUTO SCHEMA SELECTION: no type chosen on the phone. The scan is sent without one and
+  /// the API selects it from the photos (the scan starts as "Other equipment").
+  static const auto = EquipmentType(typeId: '', name: 'Chosen from the photos');
+  bool get isAuto => typeId.isEmpty;
+
   factory EquipmentType.fromJson(Map<String, dynamic> j) => EquipmentType(
         typeId: j['type_id'] as String,
         name: j['name'] as String,

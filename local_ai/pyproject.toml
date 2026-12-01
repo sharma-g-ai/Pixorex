@@ -1,0 +1,15 @@
+[project]
+name = "pixorex-local-ai"
+version = "0.1.0"
+description = "Local vision model and OCR for Pixorex (auto schema selection experiment): no cloud call"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=11.0",
+    "openvino-genai==2026.4.1.0",  # runs Qwen3-VL-4B on the Intel GPU (CPU fallback)
+    "rapidocr==3.10.0",            # independent OCR reading, no language model
+    "onnxruntime==1.31.1",
+]
+
+[tool.uv]
+package = false

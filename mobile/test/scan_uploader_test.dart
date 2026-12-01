@@ -24,7 +24,8 @@ class FakeCaptureApi {
     final o = override?.call(r);
     calls.add('${r.method} ${r.url.path.replaceFirst('/api/v1', '')}');
     if (o != null) return o;
-    if (r.method == 'POST' && r.url.path.endsWith('/scans')) {
+    // AUTO SCHEMA SELECTION: createScanAutoType answers like createScan.
+    if (r.method == 'POST' && (r.url.path.endsWith('/scans') || r.url.path.endsWith('/scans/auto-type'))) {
       keys.add(r.headers['Idempotency-Key']!);
       bodies.add(jsonDecode(req.body) as Map<String, dynamic>);
       return json(scanJson(processing: 'uploading')..['scan_id'] = 'scan-${keys.length}', 201);
@@ -138,5 +139,55 @@ void main() {
     await up.send(draftWith(1), buId: 'b1', locationNodeId: 'bin-05');
     expect(api.bodies.single['captured_at'], '2026-11-03T00:00:00.000Z');
     expect(CaptureDraft.maxPhotos, 4);
+  });
+
+  // AUTO SCHEMA SELECTION
+  test('GIVEN no type chosen WHEN sent THEN the scan is created with createScanAutoType, without a type', () async {
+    final (up, api) = await uploader();
+    final draft = CaptureDraft(
+      type: EquipmentType.auto,
+      clientCaptureId: 'cap-9',
+      capturedAt: DateTime.utc(2026, 11, 3),
+      first: draftWith(1).photos.single,
+    );
+    await up.send(draft, buId: 'b1', locationNodeId: 'bin-05');
+    expect(api.calls, [
+      'POST /business-units/b1/scans/auto-type',
+      'PUT /scans/scan-1/photos/1',
+      'POST /scans/scan-1/upload-complete',
+    ]);
+    expect(api.bodies.single.containsKey('equipment_type_id'), isFalse);
+    expect(api.bodies.single, containsPair('client_capture_id', 'cap-9'));
+    expect(api.keys, ['cap-9']);
+  });
+
+  test('GIVEN a scan whose type was chosen by the technician WHEN its selection is read THEN null (404)', () async {
+    final rig = await signedIn((r) async => problem(404, 'not-found'));
+    expect(await ScanRepository(rig.api).typeSelection('s1'), isNull);
+  });
+
+  test('GIVEN a selection WHEN read THEN the options and the check-type flag come through', () async {
+    final rig = await signedIn((r) async => json({
+          'scan_id': 's1',
+          'attempt_no': 1,
+          'action': 'ask',
+          'reason': 'Gearbox 0.537 is below the bar',
+          'p_top': 0.537,
+          'chosen_type_id': 'other',
+          'chosen_type_name': 'Other equipment',
+          'title': null,
+          'options': [
+            {'type_id': 'g', 'name': 'Gearbox'},
+            {'type_id': 'm', 'name': 'Electric Motor'},
+          ],
+          'probabilities': [],
+          'check_type': {'raised': false, 'reason': 'fields fit this type'},
+          'saved_at': '2026-11-30T10:00:00Z',
+        }));
+    final sel = (await ScanRepository(rig.api).typeSelection('s1'))!;
+    expect(sel.action, 'ask');
+    expect(sel.options, [('g', 'Gearbox'), ('m', 'Electric Motor')]);
+    expect(sel.checkTypeRaised, isFalse);
+    expect(sel.attemptNo, 1);
   });
 }

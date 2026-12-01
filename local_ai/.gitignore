@@ -1,0 +1,3 @@
+# the server's own environment
+.venv/
+.ov_cache/

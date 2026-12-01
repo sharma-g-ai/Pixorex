@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/api_exception.dart';
 import '../../core/theme.dart';
 import '../../widgets/auth_widgets.dart';
+import 'capture_models.dart' show EquipmentType;
 import 'review_model.dart';
 import 'scan_details_screen.dart' show ScanHistoryScreen;
 import 'scan_models.dart';
@@ -48,6 +49,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
   /// The type-mismatch question is asked once per visit (design 54).
   bool _askedMismatch = false;
 
+  /// AUTO SCHEMA SELECTION: the choose-type question is asked once per visit.
+  bool _askedType = false;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +77,32 @@ class _ReviewScreenState extends State<ReviewScreen> {
       if (scan.hasTypeMismatch && scan.reviewStatus == 'draft' && !_askedMismatch) {
         _askedMismatch = true;
         WidgetsBinding.instance.addPostFrameCallback((_) => _mismatch(scan));
+      }
+      // AUTO SCHEMA SELECTION: the type was not sure (ask), no type fits (not listed), or the
+      // fields do not fit the automatic pick (check type): the technician chooses.
+      if (scan.processingStatus == 'ready_to_review' && scan.reviewStatus == 'draft' && !_askedType) {
+        _askedType = true;
+        TypeSelection? sel;
+        try {
+          sel = await widget.scans.typeSelection(scan.scanId);
+        } on ApiException {
+          sel = null; // the review still works; the type can be changed from the details
+        }
+        final fresh = sel != null && sel.attemptNo == scan.latestAttempt?.attemptNo;
+        // GAPS FIX (1 Dec 2026): the choice after "ask" runs the same attempt again, so the
+        // attempt number no longer tells a chosen scan from an open question: "ask" is open
+        // only while nothing has been read. PREVIOUS VERSION:
+        // final needsChoice = fresh &&
+        //     (sel.action == 'ask' || sel.action == 'not_listed' || (sel.action == 'auto' && sel.checkTypeRaised));
+        final nothingRead = scan.fields.every((f) => f.aiValue == null);
+        final needsChoice = fresh &&
+            ((sel.action == 'ask' && nothingRead) ||
+                sel.action == 'not_listed' ||
+                (sel.action == 'auto' && sel.checkTypeRaised));
+        final chosen = sel;
+        if (needsChoice && mounted && chosen != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _chooseType(scan, chosen));
+        }
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => _loadError = e.message);
@@ -106,6 +136,41 @@ class _ReviewScreenState extends State<ReviewScreen> {
     try {
       await widget.scans.reExtract(scan.scanId, suggestedId);
       await _load(); // now extracting as the new type: this page waits for it
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  /// AUTO SCHEMA SELECTION: pick the type from the short list, the full list, or keep it.
+  Future<void> _chooseType(Scan scan, TypeSelection sel) async {
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _ChooseTypeDialog(
+        selection: sel,
+        current: scan.equipmentTypeName,
+        canReExtract: scan.attemptsUsed < Scan.maxAttempts,
+        allTypes: () => widget.scans.equipmentTypes(scan.buId),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'discard') return _discard();
+    // SPEED-UP (1 Dec 2026): on "ask" nothing has been read yet, so keeping Other equipment
+    // reads its fields now. PREVIOUS VERSION: `if (choice == 'keep') return;` (already read).
+    // Nothing read yet: the fields are listed (from the type) but none has a value.
+    final readNow = sel.action == 'ask' && scan.fields.every((f) => f.aiValue == null);
+    if (choice == 'keep' && !readNow) return;
+    final typeId = choice == 'keep' ? scan.equipmentTypeId : choice;
+    try {
+      // GAPS FIX (1 Dec 2026): after "ask" the choice runs the asked attempt again
+      // (chooseScanType) instead of starting a new one, so it uses none of the 3 attempts.
+      // PREVIOUS VERSION: await widget.scans.reExtract(scan.scanId, typeId);
+      if (readNow) {
+        await widget.scans.chooseType(scan.scanId, typeId);
+      } else {
+        await widget.scans.reExtract(scan.scanId, typeId);
+      }
+      await _load(); // now extracting as the chosen type: this page waits for it
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
@@ -925,6 +990,151 @@ class _MismatchDialog extends StatelessWidget {
             child: const Text('Discard'),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+
+/// AUTO SCHEMA SELECTION: choose the equipment type. Shown when the selection was not sure
+/// (ask), found no type (not listed), or the fields do not fit its automatic pick (check
+/// type). Pops a type id to re-extract with, 'keep', or 'discard'.
+class _ChooseTypeDialog extends StatefulWidget {
+  const _ChooseTypeDialog({
+    required this.selection,
+    required this.current,
+    required this.canReExtract,
+    required this.allTypes,
+  });
+  final TypeSelection selection;
+  final String current;
+  final bool canReExtract;
+  final Future<List<EquipmentType>> Function() allTypes;
+
+  @override
+  State<_ChooseTypeDialog> createState() => _ChooseTypeDialogState();
+}
+
+class _ChooseTypeDialogState extends State<_ChooseTypeDialog> {
+  static const _ink = Color(0xFF1B1E7A);
+  List<EquipmentType>? _all;
+  bool _loadingAll = false;
+  String? _error;
+
+  Future<void> _showAll() async {
+    setState(() {
+      _loadingAll = true;
+      _error = null;
+    });
+    try {
+      final types = await widget.allTypes();
+      if (mounted) setState(() => _all = types);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loadingAll = false);
+    }
+  }
+
+  Widget _option(String id, String name) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: OutlinedButton(
+            onPressed: () => Navigator.pop(context, id),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _ink,
+              side: const BorderSide(color: _ink, width: 1.2),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, fontFamily: kFontFamily),
+            ),
+            child: Text(name, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final sel = widget.selection;
+    final (title, text) = switch (sel.action) {
+      'not_listed' => (
+          'No equipment type fits',
+          'This looks like equipment the unit has no type for, so it was read as ${widget.current}. '
+              'Keep it that way, or pick a type if one fits.'
+        ),
+      'auto' => (
+          'Check the equipment type',
+          'It was read as ${sel.chosenTypeName ?? widget.current}, but ${sel.checkTypeReason ?? 'the fields do not fit well'}. '
+              'Keep it, or pick the right type.'
+        ),
+      _ => (
+          'Choose the equipment type',
+          'The photos fit more than one type, so it was read as ${widget.current} for now. Pick the right one.'
+        ),
+    };
+    final offered = sel.options;
+    final rest = (_all ?? const <EquipmentType>[])
+        .where((t) => t.name != widget.current && !offered.any((o) => o.$1 == t.typeId))
+        .toList();
+    return Dialog(
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: _ink)),
+            const SizedBox(height: 10),
+            if (sel.title != null)
+              Text('The plate says: ${sel.title}',
+                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13.5, color: Color(0xFF3D434B), height: 1.5)),
+            if (!widget.canReExtract)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('All 3 reads are used: the type can no longer be changed.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Brand.hint)),
+              ),
+            if (widget.canReExtract) ...[
+              const SizedBox(height: 6),
+              for (final o in offered) _option(o.$1, o.$2),
+              if (_all == null)
+                TextButton(
+                  onPressed: _loadingAll ? null : _showAll,
+                  child: Text(_loadingAll ? 'Loading...' : 'Another type (full list)'),
+                )
+              else
+                for (final t in rest) _option(t.typeId, t.name),
+              if (_error != null) Text(_error!, style: const TextStyle(color: Brand.error, fontSize: 12.5)),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 46,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, 'keep'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _ink,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, fontFamily: kFontFamily),
+                ),
+                child: Text('Keep as ${widget.current}', overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'discard'),
+              style: TextButton.styleFrom(foregroundColor: Brand.error, minimumSize: const Size(120, 44)),
+              child: const Text('Discard'),
+            ),
+          ]),
+        ),
       ),
     );
   }

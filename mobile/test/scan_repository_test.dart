@@ -204,5 +204,17 @@ void main() {
       expect(seen.headers['Idempotency-Key'], isNotEmpty);
       expect(jsonDecode(seen.body), {'equipment_type_id': 't2'});
     });
+
+    test('GIVEN the type was asked WHEN chooseType THEN it sends the choice with a fresh key', () async {
+      late http.Request seen;
+      final repo = repoFor(MockClient((r) async {
+        seen = r;
+        return json({}, 202);
+      }));
+      await repo.chooseType('s1', 't2');
+      expect(seen.url.path, '/api/v1/scans/s1/type-selection/choice');
+      expect(seen.headers['Idempotency-Key'], isNotEmpty);
+      expect(jsonDecode(seen.body), {'equipment_type_id': 't2'});
+    });
   });
 }

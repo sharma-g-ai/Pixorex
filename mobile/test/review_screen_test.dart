@@ -329,4 +329,127 @@ void main() {
     expect(find.text('With the reviewer'), findsOneWidget);
     expect(find.textContaining('Submit for review'), findsNothing);
   });
+
+  // AUTO SCHEMA SELECTION ---------------------------------------------------------------------
+  Map<String, dynamic> selection(String action, {bool checkRaised = false}) => {
+        'scan_id': 's1',
+        'attempt_no': 1,
+        'action': action,
+        'reason': 'not sure enough',
+        'p_top': 0.55,
+        'chosen_type_id': action == 'auto' ? 'g' : 'other',
+        'chosen_type_name': action == 'auto' ? 'Gearbox' : 'Other equipment',
+        'title': 'HANSEN',
+        'options': [
+          {'type_id': 'g', 'name': 'Gearbox'},
+          {'type_id': 'm', 'name': 'Electric Motor'},
+          {'type_id': 'p', 'name': 'Centrifugal Pump'},
+        ],
+        'probabilities': [],
+        'check_type': checkRaised ? {'raised': true, 'reason': 'only 20% of the required fields were found'} : null,
+        'saved_at': '2026-11-30T10:00:00Z',
+      };
+
+  ReviewApi selectionApi(Map<String, dynamic>? sel, {String type = 'Other equipment'}) {
+    final api = ReviewApi()
+      ..scan = (valve()
+        ..['equipment_type_name'] = type
+        ..['latest_attempt'] = {'attempt_no': 1, 'trigger': 'first', 'status': 'succeeded'});
+    api.override = (r) {
+      if (r.url.path.endsWith('/type-selection')) return sel == null ? problem(404, 'not-found') : json(sel);
+      if (r.url.path.endsWith('/re-extract')) return json({'attempt_no': 2, 'trigger': 're_extract', 'status': 'queued'}, 202);
+      // GAPS FIX: the choice after "ask" runs attempt 1 again
+      if (r.url.path.endsWith('/type-selection/choice')) {
+        return json({'attempt_no': 1, 'trigger': 'first', 'status': 'queued'}, 202);
+      }
+      return null;
+    };
+    return api;
+  }
+
+  testWidgets('GIVEN the type was not sure WHEN the review opens THEN the technician chooses from the short list',
+      (t) async {
+    final calls = <String>[];
+    final api = selectionApi(selection('ask'));
+    // on "ask" nothing is read yet (GAPS FIX: "ask" with values read is a choice already made)
+    api.scan['fields'] = [fieldJson('manufacturer', 'Manufacturer', null)];
+    final inner = api.override!;
+    api.override = (r) {
+      calls.add('${r.method} ${r.url.path.replaceFirst('/api/v1', '')}');
+      return inner(r);
+    };
+    await pumpReview(t, api: api);
+    expect(find.text('Choose the equipment type'), findsOneWidget);
+    expect(find.text('The plate says: HANSEN'), findsOneWidget);
+    for (final name in ['Gearbox', 'Electric Motor', 'Centrifugal Pump']) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(find.text('Keep as Other equipment'), findsOneWidget);
+    await t.tap(find.text('Gearbox'));
+    await t.pumpAndSettle();
+    // GAPS FIX: no new attempt. PREVIOUS VERSION: expect(calls, contains('POST /scans/s1/re-extract'));
+    expect(calls, contains('POST /scans/s1/type-selection/choice'));
+    expect(calls, isNot(contains('POST /scans/s1/re-extract')));
+  });
+
+  testWidgets('GIVEN the type was asked and the choice is already read WHEN the review opens again THEN nothing is asked',
+      (t) async {
+    // the asked attempt (1) ran again with the chosen type: same attempt number, values read
+    await pumpReview(t, api: selectionApi(selection('ask'), type: 'Gearbox'));
+    expect(find.text('Choose the equipment type'), findsNothing);
+  });
+
+  testWidgets('GIVEN the type was not sure and nothing is read yet WHEN Keep THEN Other equipment is read now',
+      (t) async {
+    final bodies = <String>[];
+    final api = selectionApi(selection('ask'));
+    api.scan['equipment_type_id'] = 'other';
+    // on "ask" nothing is read yet: Other equipment's fields are listed without values
+    api.scan['fields'] = [fieldJson('manufacturer', 'Manufacturer', null), fieldJson('model', 'Model', null)];
+    final inner = api.override!;
+    api.override = (r) {
+      // GAPS FIX. PREVIOUS VERSION: if (r.url.path.endsWith('/re-extract')) ...
+      if (r.url.path.endsWith('/type-selection/choice')) bodies.add((r as http.Request).body);
+      return inner(r);
+    };
+    await pumpReview(t, api: api);
+    await t.tap(find.text('Keep as Other equipment'));
+    await t.pumpAndSettle();
+    expect(bodies, hasLength(1));
+    expect(jsonDecode(bodies.single), {'equipment_type_id': 'other'});
+  });
+
+  testWidgets('GIVEN no type fits WHEN the review opens THEN Keep leaves it as Other equipment', (t) async {
+    final calls = <String>[];
+    final api = selectionApi(selection('not_listed'));
+    final inner = api.override!;
+    api.override = (r) {
+      calls.add(r.url.path);
+      return inner(r);
+    };
+    await pumpReview(t, api: api);
+    expect(find.text('No equipment type fits'), findsOneWidget);
+    await t.tap(find.text('Keep as Other equipment'));
+    await t.pumpAndSettle();
+    expect(find.text('No equipment type fits'), findsNothing);
+    expect(calls.where((p) => p.endsWith('/re-extract')), isEmpty);
+  });
+
+  testWidgets('GIVEN an automatic pick whose fields fit WHEN the review opens THEN nothing is asked', (t) async {
+    await pumpReview(t, api: selectionApi(selection('auto'), type: 'Gearbox'));
+    expect(find.text('Choose the equipment type'), findsNothing);
+    expect(find.text('Check the equipment type'), findsNothing);
+  });
+
+  testWidgets('GIVEN an automatic pick whose fields do not fit WHEN the review opens THEN check type is asked',
+      (t) async {
+    await pumpReview(t, api: selectionApi(selection('auto', checkRaised: true), type: 'Gearbox'));
+    expect(find.text('Check the equipment type'), findsOneWidget);
+    expect(find.textContaining('only 20% of the required fields were found'), findsOneWidget);
+  });
+
+  testWidgets('GIVEN a type chosen by the technician WHEN the review opens THEN nothing is asked', (t) async {
+    await pumpReview(t, api: selectionApi(null, type: 'Control Valve V-071'));
+    expect(find.text('Choose the equipment type'), findsNothing);
+  });
 }

@@ -1,0 +1,313 @@
+openapi: 3.1.0
+info:
+  title: Pixorex V1 API - Slice S3 addendum, auto schema selection (experiment build)
+  version: 0.1.0
+  contact:
+    name: Pixorex backend team (Amzur)
+  summary: Capture without choosing the equipment type; the type is selected from the photos.
+  description: 'Experiment build, 30 Nov 2026 (branch PX-03-auto-schema-selection). An addition to
+    slice-s3-capture-extraction.yaml, which is unchanged: createScan and getScan still work as
+    documented there.
+
+
+    Flow: the phone creates the scan with createScanAutoType (no type). The scan starts as the
+    unit''s "Other equipment" type, and the same upload, upload-complete and extraction calls
+    follow. For its first attempt (or a retry of it) the extraction worker selects the type from
+    the photos first: auto (the scan moves to that type and its contract and is extracted with
+    it), ask (nothing is read yet; the technician chooses with chooseScanType, which runs the
+    same attempt again), not_listed (extracted as Other equipment; another type with the
+    existing re-extract), or retake (the photos are unreadable). getScanTypeSelection tells the
+    phone which.
+
+
+    Design and measurements: docs/proposals/auto-schema-selection-implementation.md.'
+servers:
+- url: /api/v1
+security:
+- keycloakBearer: []
+tags:
+- name: Capture
+paths:
+  /business-units/{buId}/scans/auto-type:
+    post:
+      tags:
+      - Capture
+      operationId: createScanAutoType
+      summary: Create a scan whose type is selected from the photos (repeat-safe)
+      description: 'As createScan (contract 2.21), without equipment_type_id: the scan starts as the
+        unit''s published "Other equipment" type. Idempotency-Key must equal client_capture_id.'
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-010
+      - US-011
+      - US-013
+      - US-014
+      - US-016
+      - US-021
+      x-sprint: S3
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      - $ref: ./common.yaml#/components/parameters/BuId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutoScanCreate'
+      responses:
+        '201':
+          description: Created; processing_status uploading, equipment type Other equipment
+          content:
+            application/json:
+              schema:
+                $ref: ./slice-s3-capture-extraction.yaml#/components/schemas/Scan
+        '200':
+          description: Same client_capture_id and same body already sent; same scan returned
+          content:
+            application/json:
+              schema:
+                $ref: ./slice-s3-capture-extraction.yaml#/components/schemas/Scan
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'No published "Other equipment" type in the unit, same key with a different
+            body, node not in the published tree, or retake target not allowed. Problem types:
+            /problems/type-not-published, /problems/idempotency-conflict,
+            /problems/location-not-published, /problems/invalid-state.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /scans/{scanId}/type-selection:
+    get:
+      tags:
+      - Capture
+      operationId: getScanTypeSelection
+      summary: How the scan's equipment type was selected from the photos
+      description: 'The latest selection of a scan created with createScanAutoType: auto, ask,
+        not_listed or retake, the types to offer, and the probabilities. Same access as getScan.
+        404 when the type was chosen by the technician or has not been selected yet.'
+      x-roles:
+      - field_technician
+      - bu_admin
+      - enterprise_admin
+      x-brd:
+      - US-011
+      - US-012
+      - US-018
+      - US-022
+      x-sprint: S3
+      parameters:
+      - $ref: ./slice-s3-capture-extraction.yaml#/components/parameters/ScanId
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TypeSelection'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /scans/{scanId}/type-selection/choice:
+    post:
+      tags:
+      - Capture
+      operationId: chooseScanType
+      summary: Choose the equipment type after the selection asked (no new attempt)
+      description: 'Added 1 Dec 2026. Only when the scan''s latest attempt asked for the type (it
+        succeeded and read no field yet). The scan takes the chosen type''s active contract and
+        that same attempt runs again with it, so the choice does not use one of the scan''s 3
+        attempts. Choosing Other equipment reads its fields. Audited (review, scan.type_chosen).
+        For not_listed and "check type" the fields were already read: use reExtract.'
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-011
+      - US-022
+      x-sprint: S3
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      - $ref: ./slice-s3-capture-extraction.yaml#/components/parameters/ScanId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TypeChoice'
+      responses:
+        '202':
+          description: The asked attempt is queued again with the chosen type
+          content:
+            application/json:
+              schema:
+                $ref: ./slice-s3-capture-extraction.yaml#/components/schemas/AttemptSummary
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Not the technician''s draft scan ready to review, its latest attempt did not
+            ask, or the type is not published. Problem types: /problems/invalid-state,
+            /problems/type-not-published, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+components:
+  securitySchemes:
+    keycloakBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    TypeChoice:
+      type: object
+      properties:
+        equipment_type_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      required:
+      - equipment_type_id
+    AutoScanCreate:
+      type: object
+      properties:
+        client_capture_id:
+          allOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          description: Made on the phone, equals Idempotency-Key
+        location_node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        photo_count:
+          type: integer
+          minimum: 1
+          maximum: 4
+        captured_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        retake_of_scan_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+      required:
+      - client_capture_id
+      - location_node_id
+      - photo_count
+      - captured_at
+    TypeSelection:
+      type: object
+      properties:
+        scan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        attempt_no:
+          type: integer
+          description: The attempt that made this selection. When a later attempt exists (a
+            re-extract the technician chose), the selection is history.
+        action:
+          type: string
+          enum:
+          - auto
+          - ask
+          - not_listed
+          - retake
+        reason:
+          type:
+          - string
+          - 'null'
+        p_top:
+          type:
+          - number
+          - 'null'
+          description: Probability of the best answer (a type, or not listed)
+        chosen_type_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The type the values were read with (Other equipment unless auto)
+        chosen_type_name:
+          type:
+          - string
+          - 'null'
+        title:
+          type:
+          - string
+          - 'null'
+          description: Wording on the plate that names the item, as the model read it
+        options:
+          type: array
+          description: Types to offer the technician, best first (ask and not_listed)
+          items:
+            $ref: '#/components/schemas/TypeOption'
+        probabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/TypeProbability'
+        check_type:
+          description: Set after an automatic pick; raised when the extracted fields do not fit it
+          oneOf:
+          - $ref: '#/components/schemas/CheckType'
+          - type: 'null'
+        saved_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+      required:
+      - scan_id
+      - attempt_no
+      - action
+      - reason
+      - p_top
+      - chosen_type_id
+      - chosen_type_name
+      - title
+      - options
+      - probabilities
+      - check_type
+      - saved_at
+    TypeOption:
+      type: object
+      properties:
+        type_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        name:
+          type: string
+      required:
+      - type_id
+      - name
+    TypeProbability:
+      type: object
+      properties:
+        type_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: null = not listed (no type fits)
+        name:
+          type: string
+        p:
+          type: number
+      required:
+      - type_id
+      - name
+      - p
+    CheckType:
+      type: object
+      properties:
+        raised:
+          type: boolean
+        reason:
+          type: string
+      required:
+      - raised
+      - reason

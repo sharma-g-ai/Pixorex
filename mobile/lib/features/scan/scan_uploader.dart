@@ -28,15 +28,26 @@ class ScanUploader {
         ..sentScanId = null;
     }
 
-    final scan = await _scans.createScan(
-      buId: buId,
-      clientCaptureId: draft.clientCaptureId,
-      equipmentTypeId: draft.type.typeId,
-      locationNodeId: locationNodeId,
-      photoCount: draft.photos.length,
-      capturedAt: draft.capturedAt,
-      retakeOfScanId: draft.retakeOfScanId,
-    );
+    // AUTO SCHEMA SELECTION: no type chosen on the phone -> createScanAutoType; the API
+    // selects the type from the photos. A chosen type still uses createScan (the old flow).
+    final scan = draft.type.isAuto
+        ? await _scans.createScanAutoType(
+            buId: buId,
+            clientCaptureId: draft.clientCaptureId,
+            locationNodeId: locationNodeId,
+            photoCount: draft.photos.length,
+            capturedAt: draft.capturedAt,
+            retakeOfScanId: draft.retakeOfScanId,
+          )
+        : await _scans.createScan(
+            buId: buId,
+            clientCaptureId: draft.clientCaptureId,
+            equipmentTypeId: draft.type.typeId,
+            locationNodeId: locationNodeId,
+            photoCount: draft.photos.length,
+            capturedAt: draft.capturedAt,
+            retakeOfScanId: draft.retakeOfScanId,
+          );
     draft
       ..sentScanId = scan.scanId
       ..sentLocationId = locationNodeId

@@ -39,10 +39,11 @@ Future<(Rig, FlowApi, FakePhotoSource)> openNewScan(WidgetTester t) async {
 }
 
 Future<void> takeTwoPhotosAndChooseBin05A(WidgetTester t) async {
-  await t.tap(find.text('Select equipment type'));
-  await t.pumpAndSettle();
-  await t.tap(find.text('AC Generator Nameplate'));
-  await t.pumpAndSettle();
+  // OLD PIPELINE (before auto schema selection): the type was picked first.
+  // await t.tap(find.text('Select equipment type'));
+  // await t.pumpAndSettle();
+  // await t.tap(find.text('AC Generator Nameplate'));
+  // await t.pumpAndSettle();
   await t.tap(find.byKey(const Key('shutter')));
   await t.pumpAndSettle();
   expect(find.text('Photo 1 of 1'), findsOneWidget);
@@ -75,18 +76,21 @@ void main() {
     await t.pumpAndSettle();
 
     expect(api.capture, [
-      'POST /business-units/b1/scans',
+      // OLD PIPELINE (before auto schema selection): 'POST /business-units/b1/scans',
+      'POST /business-units/b1/scans/auto-type', // AUTO SCHEMA SELECTION: no type chosen
       'PUT /scans/scan-1/photos/1',
       'PUT /scans/scan-1/photos/2',
       'POST /scans/scan-1/upload-complete',
     ]);
     expect(api.bodies.single['client_capture_id'], api.keys.single);
     expect(api.bodies.single['location_node_id'], 'A');
-    expect(api.bodies.single['equipment_type_id'], 't-AC Generator Nameplate');
+    // OLD PIPELINE (before auto schema selection): expect(api.bodies.single['equipment_type_id'], 't-AC Generator Nameplate');
+    expect(api.bodies.single.containsKey('equipment_type_id'), isFalse); // chosen from the photos
 
     expect(find.text('Scan queued — extracting in background'), findsOneWidget);
     expect(find.text('New scan'), findsOneWidget);
-    expect(find.text('AC Generator Nameplate'), findsOneWidget); // type kept for the next item
+    // OLD PIPELINE (before auto schema selection): expect(find.text('AC Generator Nameplate'), findsOneWidget); // type kept for the next item
+    expect(find.textContaining('Equipment type is chosen from the photos'), findsOneWidget);
 
     final saved = await LastLocationStore(rig.mem, userId: 'u1').read('b1');
     expect(saved?.nodeIds, ['Plant 04', 'Building C', 'Paint Shop', 'Bin 05', 'A']);
@@ -136,10 +140,11 @@ void main() {
   testWidgets('GIVEN the camera is closed without a photo WHEN back on New scan THEN nothing happens', (t) async {
     final (_, api, source) = await openNewScan(t);
     source.shots.clear();
-    await t.tap(find.text('Select equipment type'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Motor Nameplate'));
-    await t.pumpAndSettle();
+    // OLD PIPELINE (before auto schema selection): the type was picked first.
+    // await t.tap(find.text('Select equipment type'));
+    // await t.pumpAndSettle();
+    // await t.tap(find.text('Motor Nameplate'));
+    // await t.pumpAndSettle();
     await t.tap(find.text('Gallery'));
     await t.pumpAndSettle();
     expect(find.text('New scan'), findsOneWidget);

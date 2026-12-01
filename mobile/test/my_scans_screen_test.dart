@@ -281,7 +281,8 @@ void main() {
       if (p.endsWith('/equipment-types')) return json(typesPage(['Motor Nameplate']));
       if (p.endsWith('/locations/published')) return json(treeJson);
       if (p.endsWith('/scans/old-1')) return json(old);
-      if (r.method == 'POST' && p.endsWith('/scans')) {
+      // AUTO SCHEMA SELECTION: the retake is created with createScanAutoType.
+      if (r.method == 'POST' && (p.endsWith('/scans') || p.endsWith('/scans/auto-type'))) {
         created.add(jsonDecode((r as http.Request).body) as Map<String, dynamic>);
         return json(scanJson(processing: 'uploading')..['scan_id'] = 'new-1', 201);
       }
@@ -297,7 +298,8 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('New scan · retake'), findsOneWidget);
     expect(find.textContaining('The unreadable Motor Nameplate is closed and kept with its history'), findsOneWidget);
-    expect(find.text('Motor Nameplate'), findsOneWidget); // type kept from the old scan
+    // OLD PIPELINE (before auto schema selection): expect(find.text('Motor Nameplate'), findsOneWidget); // type kept from the old scan
+    expect(find.textContaining('Equipment type is chosen from the photos'), findsOneWidget);
 
     await t.tap(find.byKey(const Key('shutter')));
     await t.pumpAndSettle();
@@ -310,7 +312,8 @@ void main() {
     await t.pumpAndSettle();
     expect(created.single['retake_of_scan_id'], 'old-1');
     expect(created.single['location_node_id'], 'Bin 07');
-    expect(created.single['equipment_type_id'], 't-Motor Nameplate');
+    // OLD PIPELINE (before auto schema selection): expect(created.single['equipment_type_id'], 't-Motor Nameplate');
+    expect(created.single.containsKey('equipment_type_id'), isFalse); // chosen from the photos again
     expect(find.text('New scan created · old one closed'), findsOneWidget);
     expect(find.text('My Scans'), findsWidgets); // back where the retake started
   });

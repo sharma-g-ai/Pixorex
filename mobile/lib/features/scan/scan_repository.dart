@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
+import '../../core/api_exception.dart';
 import '../../core/india_time.dart';
 import '../review/delegated_models.dart';
 import 'capture_models.dart';
@@ -70,6 +71,39 @@ class ScanRepository {
         },
       ));
 
+  /// AUTO SCHEMA SELECTION (contracts/slice-s3-auto-schema-selection.yaml): createScan
+  /// without a type. The scan starts as "Other equipment"; the type is selected from the photos.
+  Future<Scan> createScanAutoType({
+    required String buId,
+    required String clientCaptureId,
+    required String locationNodeId,
+    required int photoCount,
+    required DateTime capturedAt,
+    String? retakeOfScanId,
+  }) async =>
+      Scan.fromJson(await _api.post(
+        '/business-units/$buId/scans/auto-type',
+        idempotencyKey: clientCaptureId,
+        body: {
+          'client_capture_id': clientCaptureId,
+          'location_node_id': locationNodeId,
+          'photo_count': photoCount,
+          'captured_at': capturedAt.toUtc().toIso8601String(),
+          'retake_of_scan_id': ?retakeOfScanId,
+        },
+      ));
+
+  /// AUTO SCHEMA SELECTION: how the type was selected; null when the technician chose it
+  /// (404).
+  Future<TypeSelection?> typeSelection(String scanId) async {
+    try {
+      return TypeSelection.fromJson(await _api.get('/scans/$scanId/type-selection'));
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
   /// Contract 2.22: raw JPEG with an RFC 9530 digest. Sending a number again replaces it.
   Future<void> uploadPhoto(String scanId, int photoNo, List<int> jpeg) => _api.putBytes(
         '/scans/$scanId/photos/$photoNo',
@@ -95,6 +129,14 @@ class ScanRepository {
   /// Contract 2.26, only when `ready_to_review`: read again as another type (type mismatch).
   Future<void> reExtract(String scanId, String equipmentTypeId) => _api.post(
         '/scans/$scanId/re-extract',
+        idempotencyKey: _uuid.v4(),
+        body: {'equipment_type_id': equipmentTypeId},
+      );
+
+  /// AUTO SCHEMA SELECTION (gaps fix, 1 Dec 2026): the type chosen after the selection asked.
+  /// The asked attempt runs again with it: no new attempt is used.
+  Future<void> chooseType(String scanId, String equipmentTypeId) => _api.post(
+        '/scans/$scanId/type-selection/choice',
         idempotencyKey: _uuid.v4(),
         body: {'equipment_type_id': equipmentTypeId},
       );

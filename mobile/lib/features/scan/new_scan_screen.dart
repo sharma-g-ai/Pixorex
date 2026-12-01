@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/api_exception.dart';
-import '../../core/theme.dart';
+// OLD PIPELINE (before auto schema selection): needed by the type picker only.
+// import '../../core/api_exception.dart';
+// import '../../core/theme.dart';
 import 'capture_models.dart';
 import 'scan_repository.dart';
 
@@ -17,6 +18,8 @@ class CaptureColors {
 }
 
 /// New scan (design 30-32): pick the equipment type first, then capture.
+/// AUTO SCHEMA SELECTION: no type is picked here any more; the API chooses it from the
+/// photos. The old picker is kept below, commented out, to restore the old pipeline.
 /// The camera itself plugs in through [viewfinder] and the button callbacks.
 class NewScanScreen extends StatefulWidget {
   const NewScanScreen({
@@ -56,39 +59,45 @@ class NewScanScreen extends StatefulWidget {
 }
 
 class _NewScanScreenState extends State<NewScanScreen> {
-  List<EquipmentType>? _types;
-  String? _error;
-  EquipmentType? _type;
+  // OLD PIPELINE (before auto schema selection): the technician picked the type.
+//   List<EquipmentType>? _types;
+//   String? _error;
+//   EquipmentType? _type;
+//
+//   @override
+//   void initState() {
+//     super.initState();
+//     _type = widget.initialType;
+//     _load();
+//   }
+//
+//   Future<void> _load() async {
+//     setState(() => _error = null);
+//     try {
+//       final types = await widget.scans.equipmentTypes(widget.buId);
+//       if (mounted) setState(() => _types = types);
+//     } on ApiException catch (e) {
+//       if (mounted) setState(() => _error = e.message);
+//     }
+//   }
+//
+//   Future<void> _pickType() async {
+//     final types = _types;
+//     if (types == null) return;
+//     final picked = await showModalBottomSheet<EquipmentType>(
+//       context: context,
+//       backgroundColor: CaptureColors.sheet,
+//       isScrollControlled: true,
+//       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+//       builder: (_) => _TypeSheet(types: types, selected: _type),
+//     );
+//     if (picked != null) setState(() => _type = picked);
+//   }
 
-  @override
-  void initState() {
-    super.initState();
-    _type = widget.initialType;
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _error = null);
-    try {
-      final types = await widget.scans.equipmentTypes(widget.buId);
-      if (mounted) setState(() => _types = types);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
-  Future<void> _pickType() async {
-    final types = _types;
-    if (types == null) return;
-    final picked = await showModalBottomSheet<EquipmentType>(
-      context: context,
-      backgroundColor: CaptureColors.sheet,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (_) => _TypeSheet(types: types, selected: _type),
-    );
-    if (picked != null) setState(() => _type = picked);
-  }
+  // AUTO SCHEMA SELECTION: always chosen from the photos.
+  // Nullable on purpose: build() still has the old pipeline's null checks.
+  // ignore: unnecessary_nullable_for_final_variable_declarations
+  final EquipmentType? _type = EquipmentType.auto;
 
   @override
   Widget build(BuildContext context) {
@@ -146,12 +155,32 @@ class _NewScanScreenState extends State<NewScanScreen> {
                 const TextSpan(text: ' · types set up for this unit'),
               ])),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Text('Equipment type', style: TextStyle(fontSize: 11, color: CaptureColors.muted)),
-                const SizedBox(height: 6),
-                _typeSelector(),
+            // OLD PIPELINE (before auto schema selection): the type picker.
+//             Padding(
+//               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+//               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+//                 const Text('Equipment type', style: TextStyle(fontSize: 11, color: CaptureColors.muted)),
+//                 const SizedBox(height: 6),
+//                 _typeSelector(),
+//               ]),
+//             ),
+            // AUTO SCHEMA SELECTION: the type is chosen from the photos.
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: CaptureColors.line),
+              ),
+              child: const Row(children: [
+                Icon(Icons.auto_awesome, size: 18, color: CaptureColors.selectBorder),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Equipment type is chosen from the photos. If it is not sure, you pick from a short list.',
+                    style: TextStyle(fontSize: 12, height: 1.4, color: CaptureColors.text),
+                  ),
+                ),
               ]),
             ),
             Expanded(
@@ -191,99 +220,101 @@ class _NewScanScreenState extends State<NewScanScreen> {
     );
   }
 
-  Widget _typeSelector() {
-    if (_error != null) {
-      return Row(children: [
-        Expanded(child: Text(_error!, style: const TextStyle(fontSize: 12.5, color: Color(0xFFF2A49B)))),
-        TextButton(onPressed: _load, child: const Text('Retry')),
-      ]);
-    }
-    final types = _types;
-    if (types != null && types.isEmpty) {
-      return const Text('No equipment types are set up for this unit yet. Ask your BU Admin to add one.',
-          style: TextStyle(fontSize: 12.5, color: CaptureColors.muted));
-    }
-    return InkWell(
-      onTap: types == null || widget.retakeOf != null ? null : _pickType,
-      borderRadius: BorderRadius.circular(9),
-      child: Container(
-        height: 46,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: CaptureColors.selectBorder, width: 1.5),
-        ),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              _type?.name ?? 'Select equipment type',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: _type == null ? FontWeight.w400 : FontWeight.w600,
-                color: _type == null ? CaptureColors.muted : Colors.white,
-              ),
-            ),
-          ),
-          if (types == null)
-            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-          else if (widget.retakeOf == null)
-            const Icon(Icons.expand_more, color: CaptureColors.muted),
-        ]),
-      ),
-    );
-  }
+  // OLD PIPELINE (before auto schema selection): the type picker.
+//   Widget _typeSelector() {
+//     if (_error != null) {
+//       return Row(children: [
+//         Expanded(child: Text(_error!, style: const TextStyle(fontSize: 12.5, color: Color(0xFFF2A49B)))),
+//         TextButton(onPressed: _load, child: const Text('Retry')),
+//       ]);
+//     }
+//     final types = _types;
+//     if (types != null && types.isEmpty) {
+//       return const Text('No equipment types are set up for this unit yet. Ask your BU Admin to add one.',
+//           style: TextStyle(fontSize: 12.5, color: CaptureColors.muted));
+//     }
+//     return InkWell(
+//       onTap: types == null || widget.retakeOf != null ? null : _pickType,
+//       borderRadius: BorderRadius.circular(9),
+//       child: Container(
+//         height: 46,
+//         padding: const EdgeInsets.symmetric(horizontal: 14),
+//         decoration: BoxDecoration(
+//           borderRadius: BorderRadius.circular(9),
+//           border: Border.all(color: CaptureColors.selectBorder, width: 1.5),
+//         ),
+//         child: Row(children: [
+//           Expanded(
+//             child: Text(
+//               _type?.name ?? 'Select equipment type',
+//               style: TextStyle(
+//                 fontSize: 13.5,
+//                 fontWeight: _type == null ? FontWeight.w400 : FontWeight.w600,
+//                 color: _type == null ? CaptureColors.muted : Colors.white,
+//               ),
+//             ),
+//           ),
+//           if (types == null)
+//             const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+//           else if (widget.retakeOf == null)
+//             const Icon(Icons.expand_more, color: CaptureColors.muted),
+//         ]),
+//       ),
+//     );
+//   }
 }
 
-class _TypeSheet extends StatelessWidget {
-  const _TypeSheet({required this.types, this.selected});
-  final List<EquipmentType> types;
-  final EquipmentType? selected;
-
-  @override
-  Widget build(BuildContext context) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 10, 20, 22), children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(color: CaptureColors.line, borderRadius: BorderRadius.circular(2)),
-              ),
-            ),
-            const Text('Equipment type', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
-            const Padding(
-              padding: EdgeInsets.only(top: 2, bottom: 10),
-              child: Text('Types set up for your business unit', style: TextStyle(fontSize: 11.5, color: CaptureColors.muted)),
-            ),
-            for (final t in types)
-              Material(
-                color: t.typeId == selected?.typeId ? Brand.navy.withValues(alpha: 0.3) : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => Navigator.pop(context, t),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
-                    child: Text(t.name,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: t.typeId == selected?.typeId ? Colors.white : CaptureColors.text,
-                          fontWeight: t.typeId == selected?.typeId ? FontWeight.w600 : FontWeight.w400,
-                        )),
-                  ),
-                ),
-              ),
-            const Padding(
-              padding: EdgeInsets.only(top: 10),
-              child: Text("Don't see the type you need? Ask your BU Admin to add it for this unit.",
-                  style: TextStyle(fontSize: 11, height: 1.45, color: Brand.muted)),
-            ),
-          ]),
-        ),
-      );
-}
+// OLD PIPELINE (before auto schema selection): the type list sheet.
+// class _TypeSheet extends StatelessWidget {
+//   const _TypeSheet({required this.types, this.selected});
+//   final List<EquipmentType> types;
+//   final EquipmentType? selected;
+//
+//   @override
+//   Widget build(BuildContext context) => SafeArea(
+//         child: ConstrainedBox(
+//           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
+//           child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 10, 20, 22), children: [
+//             Center(
+//               child: Container(
+//                 width: 40,
+//                 height: 4,
+//                 margin: const EdgeInsets.only(bottom: 12),
+//                 decoration: BoxDecoration(color: CaptureColors.line, borderRadius: BorderRadius.circular(2)),
+//               ),
+//             ),
+//             const Text('Equipment type', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
+//             const Padding(
+//               padding: EdgeInsets.only(top: 2, bottom: 10),
+//               child: Text('Types set up for your business unit', style: TextStyle(fontSize: 11.5, color: CaptureColors.muted)),
+//             ),
+//             for (final t in types)
+//               Material(
+//                 color: t.typeId == selected?.typeId ? Brand.navy.withValues(alpha: 0.3) : Colors.transparent,
+//                 borderRadius: BorderRadius.circular(8),
+//                 child: InkWell(
+//                   borderRadius: BorderRadius.circular(8),
+//                   onTap: () => Navigator.pop(context, t),
+//                   child: Padding(
+//                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
+//                     child: Text(t.name,
+//                         style: TextStyle(
+//                           fontSize: 14,
+//                           color: t.typeId == selected?.typeId ? Colors.white : CaptureColors.text,
+//                           fontWeight: t.typeId == selected?.typeId ? FontWeight.w600 : FontWeight.w400,
+//                         )),
+//                   ),
+//                 ),
+//               ),
+//             const Padding(
+//               padding: EdgeInsets.only(top: 10),
+//               child: Text("Don't see the type you need? Ask your BU Admin to add it for this unit.",
+//                   style: TextStyle(fontSize: 11, height: 1.45, color: Brand.muted)),
+//             ),
+//           ]),
+//         ),
+//       );
+// }
 
 class _StaticViewfinder extends StatelessWidget {
   const _StaticViewfinder(this.hint);

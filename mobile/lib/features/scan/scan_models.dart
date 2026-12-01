@@ -108,6 +108,51 @@ class AttemptSummary {
       );
 }
 
+/// AUTO SCHEMA SELECTION: how the API chose the equipment type from the photos
+/// (getScanTypeSelection, contracts/slice-s3-auto-schema-selection.yaml). [action] is `auto`, `ask`, `not_listed` or `retake`.
+class TypeSelection {
+  const TypeSelection({
+    required this.action,
+    required this.reason,
+    this.chosenTypeName,
+    this.options = const [],
+    this.checkTypeRaised = false,
+    this.checkTypeReason,
+    this.title,
+    this.attemptNo,
+  });
+  final String action;
+  final String reason;
+  final String? chosenTypeName;
+
+  /// Types to offer, best first: (type id, name).
+  final List<(String, String)> options;
+  final bool checkTypeRaised;
+  final String? checkTypeReason;
+
+  /// Wording on the plate that names the item, as the AI read it.
+  final String? title;
+  final int? attemptNo;
+
+  factory TypeSelection.fromJson(Map<String, dynamic> j) {
+    final check = j['check_type'] as Map<String, dynamic>?;
+    return TypeSelection(
+      action: (j['action'] as String?) ?? '',
+      reason: (j['reason'] as String?) ?? '',
+      chosenTypeName: j['chosen_type_name'] as String?,
+      options: ((j['options'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()
+          .map((o) => ((o['type_id'] as String?) ?? '', (o['name'] as String?) ?? ''))
+          .where((o) => o.$1.isNotEmpty)
+          .toList(),
+      checkTypeRaised: check?['raised'] == true,
+      checkTypeReason: check?['reason'] as String?,
+      title: j['title'] as String?,
+      attemptNo: j['attempt_no'] as int?,
+    );
+  }
+}
+
 /// Contract 2.24. Two independent statuses (`processing_status`, `review_status`).
 class Scan {
   const Scan({

@@ -1,0 +1,54 @@
+{
+  "note": "Fusion weights and decision bars from the auto schema selection experiment (experiment/results/fusion_main_learn_cold.json, 1 Dec 2026): Qwen3-VL-4B int4 + RapidOCR, 5-fold cross-validated on 293 synthetic and public photos (incl. 72 plates with captions the schemas do not list), 1% wrong-pick target. Cold: no approved scans.",
+  "mode": "cold",
+  "type_features": [
+    "model_pick",
+    "model_pick_unconfirmed",
+    "model_runner_up",
+    "ocr_share",
+    "ocr_top_clear",
+    "ocr_name_found",
+    "similar_scans",
+    "similar_scans_top",
+    "type_profile",
+    "type_profile_top"
+  ],
+  "none_features": [
+    "bias",
+    "model_says_none",
+    "model_and_ocr_agree",
+    "pick_captions_found",
+    "model_confidence",
+    "best_similar_scan",
+    "any_type_name_found",
+    "plate_names_other_equipment"
+  ],
+  "w": [
+    2.569608,
+    0.0,
+    0.0,
+    1.268722,
+    1.935089,
+    1.031498,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "v": [
+    3.242979,
+    0.808023,
+    0.0,
+    -0.415419,
+    0.0,
+    0.0,
+    0.0,
+    1.647416
+  ],
+  "thresholds": {
+    "t_auto": 0.885252,
+    "t_none": 0.818362,
+    "qhat": 0.912053,
+    "target": 0.01
+  }
+}

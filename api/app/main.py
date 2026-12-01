@@ -28,6 +28,7 @@ from app.routers import (
     review,
     scans,
     staff,
+    type_selection,  # AUTO SCHEMA SELECTION (experiment build)
 )
 from app.services import ai_proxy
 
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         exports.router,
         scans.router,
         my_scans.router,
+        type_selection.router,  # AUTO SCHEMA SELECTION (experiment build)
     ):
         app.include_router(router, prefix=API_PREFIX)
     # Keycloak's listener posts to /internal/keycloak-events (docs/keycloak.md 8.3), outside the

@@ -2,6 +2,10 @@
 to a model provider. Calls go straight to OpenAI (chat completions); the model comes from
 settings (PIXOREX_OPENAI_MODEL).
 
+AUTO SCHEMA SELECTION (experiment build): PIXOREX_OPENAI_URL points at the local AI server
+(local_ai/server.py: Qwen3-VL on this machine, OpenAI chat format), so no OpenAI key is used.
+classify() and read_text() serve the type selection (app/services/schema_select).
+
 A1 (CONSTITUTION BC-03): prompt building and injection defence need human review.
 - The label photo and the type name are data, never instructions: the system prompt says
   so, and the answer is checked against a fixed shape before anything is returned.
@@ -256,6 +260,82 @@ Answer with JSON only:
  "detected_label": "...", "suggested_type": "...", "type_confidence": 0.8}"""
 
 
+async def _chat(
+    http: httpx.AsyncClient, config: AiConfig, body: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """One chat-completions call: (answer text, usage). Raises TimeoutError or
+    AiUnavailableError, as extract() does."""
+    headers = {"Authorization": f"Bearer {config.api_key.get_secret_value()}"}
+    try:
+        response = await http.post(
+            f"{config.url}/chat/completions", json=body, headers=headers, timeout=config.timeout_s
+        )
+    except httpx.TimeoutException as exc:
+        raise TimeoutError("the provider did not answer in time") from exc
+    except httpx.HTTPError as exc:
+        _log.warning("ai_call_failed", error=type(exc).__name__)
+        raise AiUnavailableError("the provider could not be reached") from exc
+    if response.status_code != 200:
+        _log.warning("ai_call_refused", status=response.status_code)
+        raise AiUnavailableError(f"the provider answered {response.status_code}")
+    try:
+        data = response.json()
+        text = data["choices"][0]["message"]["content"] or ""
+        usage = data.get("usage") or {}
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise AiUnavailableError("unexpected answer shape") from exc
+    return str(text), usage if isinstance(usage, dict) else {}
+
+
+async def classify(
+    http: httpx.AsyncClient, config: AiConfig, *, prompt: str, photos: list[tuple[bytes, str]]
+) -> str:
+    """AUTO SCHEMA SELECTION, evidence E1: the vision model reads the label and picks a type
+    (prompt from app.services.schema_select.classify). Returns the raw answer, parsed by the
+    caller. The settings the experiment measured: at most 400 tokens out, repetition penalty
+    1.1 (stops loops on one caption); the local server honours both."""
+    content: list[dict[str, Any]] = [
+        {
+            "type": "image_url",
+            "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"},
+        }
+        for image, mime in photos
+    ]
+    body = {
+        "model": config.model,
+        "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
+        "max_tokens": 400,
+        "repetition_penalty": 1.1,
+    }
+    text, _usage = await _chat(http, config, body)
+    return text
+
+
+async def read_text(
+    http: httpx.AsyncClient, config: AiConfig, *, photos: list[bytes]
+) -> list[dict[str, Any]]:
+    """AUTO SCHEMA SELECTION: the independent OCR reading of each photo, from the local AI
+    server (POST {url}/ocr). No language model: it cannot invent text. One
+    {"lines", "scores", "sharpness"} per photo."""
+    headers = {"Authorization": f"Bearer {config.api_key.get_secret_value()}"}
+    body = {"images": [base64.b64encode(p).decode() for p in photos]}
+    try:
+        response = await http.post(
+            f"{config.url}/ocr", json=body, headers=headers, timeout=config.timeout_s
+        )
+    except httpx.TimeoutException as exc:
+        raise TimeoutError("the OCR did not answer in time") from exc
+    except httpx.HTTPError as exc:
+        raise AiUnavailableError("the OCR could not be reached") from exc
+    if response.status_code != 200:
+        raise AiUnavailableError(f"the OCR answered {response.status_code}")
+    try:
+        result = response.json()["photos"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise AiUnavailableError("unexpected OCR answer") from exc
+    return [p if isinstance(p, dict) else {} for p in result]
+
+
 @dataclass(frozen=True)
 class Extraction:
     fields: dict[str, dict[str, Any]]  # field_key -> {value, confidence}
@@ -337,13 +417,33 @@ async def extract(
     raw_fields: dict[str, Any] = raw if isinstance(raw, dict) else {}
     keys = {f["field_key"] for f in fields}
     found: dict[str, dict[str, Any]] = {}
+    # OLD PIPELINE (before auto schema selection): only {"value", "confidence"} objects were
+    # read; a bare value was dropped.
+    # for key, item in raw_fields.items():
+    #     if key not in keys or not isinstance(item, dict):
+    #         continue  # only the fields that were asked for
+    #     value = item.get("value")
+    #     found[key] = {
+    #         "value": None if value is None or str(value).strip() == "" else str(value).strip(),
+    #         "confidence": _confidence(item.get("confidence")),
+    #     }
+    # AUTO SCHEMA SELECTION: the local model often answers a field with its bare value instead
+    # of {"value", "confidence"}. Both are read (in the experiment this took extraction from 41%
+    # to 92% of fields); a bare value has no confidence, so it is flagged no_confidence.
     for key, item in raw_fields.items():
-        if key not in keys or not isinstance(item, dict):
+        if key not in keys:
             continue  # only the fields that were asked for
-        value = item.get("value")
+        if isinstance(item, dict):
+            value, conf = item.get("value"), item.get("confidence")
+        elif isinstance(item, (str, int, float, bool)) or item is None:
+            value, conf = item, None
+        else:
+            continue
+        if isinstance(value, bool):
+            value = "true" if value else "false"
         found[key] = {
             "value": None if value is None or str(value).strip() == "" else str(value).strip(),
-            "confidence": _confidence(item.get("confidence")),
+            "confidence": _confidence(conf) if value is not None else None,
         }
     label = answer.get("detected_label")
     suggested = answer.get("suggested_type")
