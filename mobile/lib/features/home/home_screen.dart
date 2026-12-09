@@ -25,8 +25,11 @@ typedef OpenMyScans = Future<void> Function({String? tab});
 /// Signed-in shell: Home (design 13/14), My Scans (opened as its own page) and Profile
 /// (design 15, sign-out part). The offline Queue tab comes with the offline work.
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.scans, this.onNewScan, this.onMyScans, this.onRetake});
+  const HomeShell({super.key, required this.scans, this.onNewScan, this.onMyScans, this.onRetake, this.headerAction});
   final ScanRepository scans;
+
+  /// Right of the wordmark, e.g. the offline queue ("Saved on this phone").
+  final Widget? headerAction;
   final OpenMyScans? onMyScans;
 
   /// Replaces a scan by a new one (design 65, 71); true once sent.
@@ -65,7 +68,12 @@ class _HomeShellState extends State<HomeShell> {
           padding: EdgeInsets.only(left: 18, top: MediaQuery.paddingOf(context).top),
           alignment: Alignment.centerLeft,
           decoration: const BoxDecoration(gradient: Brand.headerGradient),
-          child: Image.asset('assets/pixorex_wordmark_white.png', height: 22, semanticLabel: 'Pixorex'),
+          child: Row(children: [
+            Image.asset('assets/pixorex_wordmark_white.png', height: 22, semanticLabel: 'Pixorex'),
+            const Spacer(),
+            ?widget.headerAction,
+            const SizedBox(width: 6),
+          ]),
         ),
         if (me != null) _UserStrip(me),
         Expanded(child: _tab == 0 ? HomeTab(

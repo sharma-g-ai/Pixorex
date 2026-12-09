@@ -17,6 +17,7 @@ from app.core.paging import PageInfo, decode_cursor, encode_cursor
 from app.core.problems import ProblemError
 from app.core.storage import StorageConfig
 from app.repositories import audit
+from app.repositories import offline_capture as offline_repo
 from app.repositories import scans as repo
 
 Verdict = Literal["accepted", "corrected", "unreadable", "left_empty"]
@@ -150,6 +151,12 @@ async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revisi
     fixing = row["review_status"] == "rejected"
     if not (self_review or fixing):
         raise ProblemError(409, "invalid-state", "This scan can't be submitted now.")
+    # Offline capture pilot: an approved record always has its audit photos.
+    capture = await offline_repo.capture_state(session.conn, scan_id)
+    if capture and capture["capture_protocol"] == 2 and not capture["audit_photos_complete"]:
+        raise ProblemError(
+            409, "audit-photos-pending", "Wait until every photo of this scan has been received."
+        )
 
     attempts = [a for a in await repo.attempts(session.conn, scan_id) if a["status"] == "succeeded"]
     known = (

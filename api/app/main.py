@@ -24,6 +24,7 @@ from app.routers import (
     locations,
     me,
     my_scans,
+    offline_capture,
     operations,
     review,
     scans,
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         exports.router,
         scans.router,
         my_scans.router,
+        offline_capture.router,
     ):
         app.include_router(router, prefix=API_PREFIX)
     # Keycloak's listener posts to /internal/keycloak-events (docs/keycloak.md 8.3), outside the

@@ -108,6 +108,15 @@ services:
       PIXOREX_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local-only-minio}
       PIXOREX_OPENAI_API_KEY: ${PIXOREX_OPENAI_API_KEY:-}   # from .env
       PIXOREX_OPENAI_MODEL: ${PIXOREX_OPENAI_MODEL:-gpt-5.6-terra}
+      # Offline capture pilot: text-only extraction. Its own key and model when set; otherwise
+      # the OpenAI key and model above (the free key, as decided for the pilot).
+      # PIXOREX_OCR_AI_PROVIDER unset: the built-in stub, nothing leaves the machine.
+      PIXOREX_OCR_AI_PROVIDER: ${PIXOREX_OCR_AI_PROVIDER:-stub}
+      PIXOREX_OCR_AI_URL: ${PIXOREX_OCR_AI_URL:-}
+      PIXOREX_OCR_AI_API_KEY: ${PIXOREX_OCR_AI_API_KEY:-${PIXOREX_OPENAI_API_KEY:-}}
+      PIXOREX_OCR_AI_MODEL: ${PIXOREX_OCR_AI_MODEL:-${PIXOREX_OPENAI_MODEL:-stub-v1}}
+      PIXOREX_OCR_AI_REASONING_EFFORT: ${PIXOREX_OCR_AI_REASONING_EFFORT:-}   # low for reasoning models
+      PIXOREX_OCR_AI_JSON_MODE: ${PIXOREX_OCR_AI_JSON_MODE:-true}
     healthcheck:
       disable: true   # no HTTP port; "docker compose logs extraction-worker" shows it working
     depends_on:

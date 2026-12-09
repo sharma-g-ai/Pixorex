@@ -23,6 +23,10 @@ class AppConfig {
   static const postLogoutRedirectUrl = 'com.pixorex.mobile:/logout';
   static const scopes = ['openid', 'profile', 'email', 'offline_access'];
 
+  /// Offline capture pilot (docs/offline-queue-pilot): New scan saves to the phone's encrypted
+  /// queue. --dart-define=OFFLINE_QUEUE=false keeps the online-only capture.
+  static const offlineQueue = bool.fromEnvironment('OFFLINE_QUEUE', defaultValue: true);
+
   /// Plain http is allowed in debug builds only (local Compose stack).
   static const allowInsecureHttp = kDebugMode;
 }

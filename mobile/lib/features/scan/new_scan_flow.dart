@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_exception.dart';
+import '../offline/offline_save.dart';
 import 'capture_models.dart';
 import 'location_pick.dart';
 import 'location_screen.dart';
@@ -27,6 +28,8 @@ class NewScanFlow extends StatefulWidget {
     required this.unitName,
     required this.tenantName,
     this.onMyScans,
+    this.onOfflineQueue,
+    this.offline,
     this.retakeOf,
     this.prepare = prepareJpeg,
     this.clock = DateTime.now,
@@ -38,6 +41,13 @@ class NewScanFlow extends StatefulWidget {
   final String unitName;
   final String tenantName;
   final VoidCallback? onMyScans;
+
+  /// Offline capture pilot: Submit saves the scan in the phone's encrypted queue, which sends
+  /// it now or when the phone is next online. Null: the online path (send at once).
+  final OfflineCapture? offline;
+
+  /// Opens "Saved on this phone".
+  final VoidCallback? onOfflineQueue;
 
   /// Retake (design 65-67): same type, starts at the old place, sent with
   /// retake_of_scan_id; the flow closes with `true` once the new scan is sent.
@@ -127,6 +137,7 @@ class _NewScanFlowState extends State<NewScanFlow> {
 
   /// Returns what went wrong, shown on Confirm location; pressing Submit again resends safely.
   Future<String?> _submit(CaptureDraft draft, LocationPick pick, ModalRoute<dynamic> newScan) async {
+    if (widget.offline != null) return _saveOffline(draft, pick, newScan);
     try {
       await _uploader.send(draft, buId: widget.buId, locationNodeId: pick.chain.last.nodeId);
     } on ApiException catch (e) {
@@ -142,6 +153,37 @@ class _NewScanFlowState extends State<NewScanFlow> {
     _say(
       'Scan queued — extracting in background',
       action: widget.onMyScans == null ? null : SnackBarAction(label: 'VIEW', onPressed: widget.onMyScans!),
+    );
+    return null;
+  }
+
+  /// Offline-first Submit: the scan goes into the phone's queue instead of straight to the API.
+  Future<String?> _saveOffline(CaptureDraft draft, LocationPick pick, ModalRoute<dynamic> newScan) async {
+    final result = await saveOffline(
+      context,
+      widget.offline!,
+      typeId: draft.type.typeId,
+      photos: draft.photos,
+      locationNodeId: pick.chain.last.nodeId,
+      locationPath: pick.chain.map((n) => n.name).join(' / '),
+      retakeOfScanId: draft.retakeOfScanId,
+    );
+    if (!result.saved) return result.error; // null: cancelled, stay on Confirm location
+    await widget.lastLocations.save(widget.buId, pick.nodeIds, widget.clock());
+    if (!mounted) return null;
+    Navigator.of(context).popUntil((r) => r == newScan);
+    if (widget.retakeOf != null) {
+      Navigator.of(context).pop(true);
+      return null;
+    }
+    final limit = widget.offline!.capture.limits.maxOpen;
+    _say(
+      result.nearLimit
+          ? 'Saved on this phone · ${result.openCount} of $limit waiting. Connect soon to send them.'
+          : result.unreadable
+              ? 'Saved as unreadable · it goes to your BU Admin'
+              : 'Saved on this phone · sends when online',
+      action: widget.onOfflineQueue == null ? null : SnackBarAction(label: 'VIEW', onPressed: widget.onOfflineQueue!),
     );
     return null;
   }

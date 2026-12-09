@@ -1,0 +1,553 @@
+openapi: 3.1.0
+info:
+  title: Pixorex API - Offline capture pilot (text track and photo track)
+  version: 0.1.0-pilot
+  contact:
+    name: Pixorex backend team (Amzur)
+  summary: Capture without a connection; the sealed ML Kit text starts extraction, the audit photos follow.
+  description: 'Pilot only (branch PX-OQ-T01-offline-queue-pilot). Source: Pixorex Offline Capture and Asynchronous
+    Extraction 0.3. Readable version: docs/offline-queue-pilot/api.md.
+
+
+    Rules:
+
+    - A scan created here has capture_protocol 2. V1 capture (slice S3) is unchanged.
+
+    - The phone creates the scan with the contract it chose offline; a newer contract does not replace it.
+
+    - The text track goes first: the sealed text declares every photo''s SHA-256 and starts extraction (202).
+
+    - Each audit photo must match its declared digest and is written once. photos-complete issues one photo receipt.
+
+    - The model receives text and barcodes only, never photos.
+
+    - Every call is safe to repeat: identical requests return the stored result, conflicting ones get 409.'
+servers:
+- url: /api/v1
+security:
+- keycloakBearer: []
+tags:
+- name: Offline capture (pilot)
+paths:
+  /business-units/{buId}/offline-types:
+    get:
+      tags:
+      - Offline capture (pilot)
+      operationId: getOfflineTypes
+      summary: Published types with their active contract, for the phone's offline cache
+      description: Cached at sign-in, on resume and on a unit switch. A scan captured offline pins the contract_id
+        from this cache.
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/BuId
+      responses:
+        '200':
+          description: The unit's published types
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfflineTypes'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+  /business-units/{buId}/offline-scans:
+    post:
+      tags:
+      - Offline capture (pilot)
+      operationId: createOfflineScan
+      summary: Create a scan captured offline (repeat-safe)
+      description: 'Idempotency-Key must equal client_capture_id. The create request is stored and every replay must
+        match it exactly. A scan the phone must repair gets 409 with a stable code; the phone keeps its photos.'
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/BuId
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfflineScanCreate'
+      responses:
+        '201':
+          description: Created; processing_status uploading
+          content:
+            application/json:
+              schema:
+                $ref: ./slice-s3-capture-extraction.yaml#/components/schemas/Scan
+        '200':
+          description: Same capture already created with the same request; the same scan
+          content:
+            application/json:
+              schema:
+                $ref: ./slice-s3-capture-extraction.yaml#/components/schemas/Scan
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'Held for repair on the phone. Problem types: /problems/idempotency-conflict,
+            /problems/contract-not-authorised, /problems/location-not-published, /problems/invalid-state.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /scans/{scanId}/ocr-extract:
+    post:
+      tags:
+      - Offline capture (pilot)
+      operationId: sendScanText
+      summary: Send the sealed text; extraction starts (text track)
+      description: 'In one transaction the server stores the text, writes attempt 1, the extraction job, an audit row
+        and the text receipt, then answers 202. Extraction then finishes even if the phone goes offline. The same bytes
+        again return the same receipt. A scan kept as unreadable sends the same call with unreadable and its
+        reason: the server records the digests with no extraction job, so the photo track can still issue the photo
+        receipt.'
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: '#/components/parameters/ScanId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SealedText'
+      responses:
+        '202':
+          description: Text received; extraction queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextReceipt'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Problem types: /problems/sealed-text-conflict, /problems/contract-mismatch,
+            /problems/photo-count-mismatch, /problems/invalid-state.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '413':
+          description: 'Over a sidecar limit (64 KiB per photo, 128 KiB per scan, 400 lines, 32 barcodes, 1,024
+            characters per entry; all settings). Problem type: /problems/sealed-text-too-large.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /scans/{scanId}/audit-photos/{photoNo}:
+    put:
+      tags:
+      - Offline capture (pilot)
+      operationId: uploadAuditPhoto
+      summary: Upload one audit photo (photo track, write-once)
+      description: 'The photo must match the digest the sealed text declared for its slot. Stored at
+        {tenant}/{bu}/{scan}/{photoNo}/{sha256}.jpg; the same bytes again succeed.'
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: '#/components/parameters/ScanId'
+      - name: photoNo
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 4
+      - name: Content-Digest
+        in: header
+        required: true
+        schema:
+          type: string
+        description: SHA-256 of the image (RFC 9530).
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              contentMediaType: image/jpeg
+      responses:
+        '204':
+          description: Stored and bound to its slot
+        '400':
+          description: 'Problem types: /problems/digest-mismatch, /problems/photo-too-large, /problems/validation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Problem types: /problems/text-not-received, /problems/photo-not-declared,
+            /problems/photo-digest-mismatch, /problems/invalid-state.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '503':
+          description: 'Problem type: /problems/service-unavailable. Photo storage is down; only the photo
+            track waits, and the phone retries the same bytes later.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /scans/{scanId}/photos-complete:
+    post:
+      tags:
+      - Offline capture (pilot)
+      operationId: completeAuditPhotos
+      summary: Get the photo receipt once every declared photo is bound
+      description: Issued once, under a lock on the scan. A replay returns the same receipt. The phone compares it
+        slot by slot with its sealed digests before freeing its files.
+      x-roles:
+      - field_technician
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: '#/components/parameters/ScanId'
+      responses:
+        '200':
+          description: The photo receipt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhotoReceipt'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Problem types: /problems/text-not-received, /problems/photos-missing (extension: photos),
+            /problems/invalid-state.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /scans/{scanId}/receipts:
+    get:
+      tags:
+      - Offline capture (pilot)
+      operationId: getScanReceipts
+      summary: Read back both receipts (after a lost response)
+      x-roles:
+      - field_technician
+      - bu_admin
+      - enterprise_admin
+      x-brd:
+      - US-016
+      - US-017
+      x-sprint: pilot
+      parameters:
+      - $ref: '#/components/parameters/ScanId'
+      responses:
+        '200':
+          description: The receipts issued so far
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipts'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+components:
+  securitySchemes:
+    keycloakBearer:
+      $ref: ./common.yaml#/components/securitySchemes/keycloakBearer
+  parameters:
+    ScanId:
+      name: scanId
+      in: path
+      required: true
+      schema:
+        $ref: ./common.yaml#/components/schemas/Uuid
+  schemas:
+    Sha256:
+      type: string
+      pattern: ^[0-9a-f]{64}$
+    Box:
+      type: array
+      description: '[left, top, right, bottom], each from 0 to 1 of the photo'
+      minItems: 4
+      maxItems: 4
+      items:
+        type: number
+    OfflineField:
+      type: object
+      required: [field_key, label, data_type, options, is_required, description, barcode_sources]
+      properties:
+        field_key:
+          type: string
+        label:
+          type: string
+        data_type:
+          enum: [text, number, date, dropdown, boolean]
+        options:
+          type: [array, 'null']
+          items:
+            type: string
+        is_required:
+          type: boolean
+        description:
+          type: [string, 'null']
+        barcode_sources:
+          type: array
+          description: 'Which barcodes may fill the field, e.g. {"ai": "01", "symbologies": ["ean13", "upca"]}'
+          items:
+            type: object
+    OfflineType:
+      type: object
+      required: [type_id, name, contract_id, fields]
+      properties:
+        type_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        name:
+          type: string
+        contract_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfflineField'
+    OfflineTypes:
+      type: object
+      required: [bu_id, items, fetched_at]
+      properties:
+        bu_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfflineType'
+        fetched_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+    OfflineScanCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - client_capture_id
+      - equipment_type_id
+      - contract_id
+      - location_node_id
+      - expected_photo_count
+      - captured_at
+      properties:
+        client_capture_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        equipment_type_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        contract_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        location_node_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        expected_photo_count:
+          type: integer
+          minimum: 1
+          maximum: 4
+        captured_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        retake_of_scan_id:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          - type: 'null'
+    Line:
+      type: object
+      additionalProperties: false
+      required: [id, text]
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{1,40}$
+        text:
+          type: string
+        box:
+          $ref: '#/components/schemas/Box'
+    Block:
+      type: object
+      additionalProperties: false
+      required: [id, lines]
+      properties:
+        id:
+          type: string
+        box:
+          $ref: '#/components/schemas/Box'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Line'
+    Barcode:
+      type: object
+      additionalProperties: false
+      required: [id, symbology, raw]
+      properties:
+        id:
+          type: string
+        symbology:
+          type: string
+          description: As ML Kit reports it, lower case (ean13, upca, ean8, code128, datamatrix, qr ...)
+        raw:
+          type: string
+        box:
+          $ref: '#/components/schemas/Box'
+    PhotoText:
+      type: object
+      additionalProperties: false
+      required: [photo_no, jpeg_sha256]
+      properties:
+        photo_no:
+          type: integer
+          minimum: 1
+          maximum: 4
+        jpeg_sha256:
+          $ref: '#/components/schemas/Sha256'
+        width:
+          type: integer
+        height:
+          type: integer
+        blocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Block'
+        barcodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Barcode'
+        pre_gate:
+          type: object
+          properties:
+            scores:
+              type: object
+              additionalProperties:
+                type: number
+            kept_reason:
+              enum: [label_damaged, cannot_get_closer, reflective_surface, other, null]
+    SealedText:
+      type: object
+      additionalProperties: false
+      description: Entry ids (blocks, lines, barcodes) are unique across the scan; photos are numbered 1..n.
+      required: [format_version, contract_id, photos]
+      properties:
+        format_version:
+          type: integer
+          const: 1
+        contract_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        photos:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/PhotoText'
+        unreadable:
+          type: boolean
+          default: false
+          description: Kept as unreadable on the phone. The digests are recorded with no extraction job, so the
+            photo track still works; the scan goes to review without values.
+        unreadable_reason:
+          description: Required with unreadable, and only with it.
+          enum: [label_damaged, cannot_get_closer, reflective_surface, other, null]
+    PhotoDigest:
+      type: object
+      required: [photo_no, sha256]
+      properties:
+        photo_no:
+          type: integer
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+    TextReceipt:
+      type: object
+      required: [kind, scan_id, record_no, attempt_no, contract_id, sealed_sha256, photos, unreadable,
+        unreadable_reason, received_at]
+      properties:
+        kind:
+          const: text
+        scan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        record_no:
+          type: string
+        attempt_no:
+          description: 1 when extraction was queued; null for a scan kept as unreadable (no extraction job).
+          type: [integer, 'null']
+        contract_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        sealed_sha256:
+          $ref: '#/components/schemas/Sha256'
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhotoDigest'
+        unreadable:
+          type: boolean
+        unreadable_reason:
+          enum: [label_damaged, cannot_get_closer, reflective_surface, other, null]
+        received_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+    PhotoReceipt:
+      type: object
+      required: [kind, scan_id, photos, completed_at]
+      properties:
+        kind:
+          const: photos
+        scan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhotoDigest'
+        completed_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+    Receipts:
+      type: object
+      required: [scan_id, audit_photos_complete, text, photos]
+      properties:
+        scan_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        audit_photos_complete:
+          type: boolean
+        text:
+          oneOf:
+          - $ref: '#/components/schemas/TextReceipt'
+          - type: 'null'
+        photos:
+          oneOf:
+          - $ref: '#/components/schemas/PhotoReceipt'
+          - type: 'null'

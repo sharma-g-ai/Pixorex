@@ -8,11 +8,15 @@ import 'core/api_client.dart';
 import 'core/auth_tokens.dart';
 import 'core/device_id.dart';
 import 'core/oidc_client.dart';
+import 'core/config.dart';
 import 'core/secure_store.dart';
+import 'features/offline/background_sender.dart';
+import 'features/offline/offline_runtime.dart';
+import 'features/offline/offline_sync.dart';
 import 'features/auth/invite_repository.dart';
 import 'features/auth/session_controller.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
@@ -25,10 +29,21 @@ void main() {
   );
   session.api = api;
 
+  // Offline capture pilot: the encrypted queue, sent by the app and by WorkManager.
+  OfflineSync? offline;
+  if (AppConfig.offlineQueue) {
+    try {
+      offline = OfflineSync(await OfflineRuntime.open(secure: store, api: api))..start();
+      await scheduleBackgroundSend();
+    } catch (e) {
+      debugPrint('Offline queue unavailable, capture stays online-only: $e');
+    }
+  }
+
   runApp(
     ChangeNotifierProvider<SessionController>.value(
       value: session,
-      child: PixorexApp(invites: InviteRepository(api), linkSource: AppLinksSource()),
+      child: PixorexApp(invites: InviteRepository(api), linkSource: AppLinksSource(), offline: offline),
     ),
   );
 }
