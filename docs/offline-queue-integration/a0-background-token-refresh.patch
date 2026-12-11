@@ -1,0 +1,289 @@
+diff --git a/mobile/lib/features/auth/session_controller.dart b/mobile/lib/features/auth/session_controller.dart
+--- a/mobile/lib/features/auth/session_controller.dart
++++ b/mobile/lib/features/auth/session_controller.dart
+@@ -4,6 +4,7 @@
+ import '../../core/api_exception.dart';
+ import '../../core/auth_tokens.dart';
+ import '../../core/oidc_client.dart';
++import '../../core/token_refresher.dart';
+ import 'me.dart';
+ 
+ enum SessionStatus { restoring, signedOut, signingIn, signedIn }
+@@ -14,15 +15,21 @@
+   SessionController({
+     required OidcClient oidc,
+     required TokenStore tokens,
++    TokenRefresher? refresher,
+     DateTime Function()? clock,
+   })  : _oidc = oidc,
+         _tokens = tokens,
+-        _now = clock ?? DateTime.now;
++        _now = clock ?? DateTime.now,
++        refresher = refresher ?? TokenRefresher(oidc: oidc, tokens: tokens, clock: clock);
+ 
+   final OidcClient _oidc;
+   final TokenStore _tokens;
+   final DateTime Function() _now;
+ 
++  /// Refreshes from the saved tokens; its lock is shared with the background sender once the
++  /// offline queue is open (main.dart).
++  final TokenRefresher refresher;
++
+   /// Set after construction because [ApiClient] needs [accessToken] first.
+   late ApiClient api;
+ 
+@@ -145,23 +152,20 @@
+   Future<AuthTokens?> _refresh() {
+     // One refresh at a time: parallel calls share the same result.
+     return _refreshing ??= () async {
+-      final refreshToken = _current?.refreshToken;
+-      if (refreshToken == null) {
+-        await _drop();
+-        return null;
+-      }
+       try {
+-        final next = await _oidc.refresh(refreshToken);
+-        // Saved before use: Keycloak may have rotated the refresh token.
+-        await _tokens.save(next);
++        // From the saved tokens, under the lock shared with the background sender: if it has
++        // refreshed meanwhile, its new tokens are used and the app's revoked ones never sent.
++        final next = await refresher.fresh();
++        if (next == null) {
++          // No refresh token, or Keycloak answered invalid_grant: the login is gone.
++          await _drop();
++          return null;
++        }
+         _current = next;
+         return _current;
+-      } on OidcException catch (e) {
+-        // Only Keycloak's invalid_grant ends the login; a network error keeps the tokens, and
+-        // this call fails as offline.
+-        if (e.failure != OidcFailure.rejected) throw ApiException.network();
+-        await _drop();
+-        return null;
++      } on OidcException {
++        // A network error (or the lock busy) keeps the tokens; this call fails as offline.
++        throw ApiException.network();
+       } finally {
+         _refreshing = null;
+       }
+diff --git a/mobile/lib/features/offline/background_sender.dart b/mobile/lib/features/offline/background_sender.dart
+--- a/mobile/lib/features/offline/background_sender.dart
++++ b/mobile/lib/features/offline/background_sender.dart
+@@ -1,8 +1,10 @@
+ /// WorkManager task that sends the offline queue while the app is closed (Android).
+ ///
+-/// Tokens: the task uses the stored access token only while it is still valid. It never
+-/// refreshes it, so it cannot race the app's refresh (A0: token handling stays in the app).
+-/// With no valid token the task does nothing, and the queue waits for the app.
++/// Tokens: the task refreshes an expired access token itself, from the saved tokens and under
++/// the refresh lock it shares with the app (the queue's lease table), so the two never send the
++/// same refresh token (Keycloak revokes each after one use). No internet: the task stops and the
++/// tokens are kept. Keycloak rejects the login: the tokens are cleared and the queue waits for
++/// sign-in. A0 code (CONSTITUTION 5).
+ library;
+ 
+ import 'dart:typed_data';
+@@ -13,7 +15,9 @@
+ import '../../core/api_client.dart';
+ import '../../core/auth_tokens.dart';
+ import '../../core/device_id.dart';
++import '../../core/oidc_client.dart';
+ import '../../core/secure_store.dart';
++import '../../core/token_refresher.dart';
+ import 'ocr_reader.dart';
+ import 'offline_runtime.dart';
+ import 'sender.dart';
+@@ -61,8 +65,9 @@
+ }
+ 
+ Future<SendReport?> sendInBackground({SecureStore secure = const PlatformSecureStore()}) async {
+-  final tokens = await TokenStore(secure).load();
+-  if (tokens == null || tokens.isExpiring(DateTime.now())) return null;
++  final tokens = TokenStore(secure);
++  if (await tokens.load() == null) return null; // never signed in, or signed out
++  late final TokenRefresher refresher;
+   final runtime = await OfflineRuntime.open(
+     secure: secure,
+     reader: _NoReader(),
+@@ -70,9 +75,14 @@
+     api: ApiClient(
+       http: http.Client(),
+       deviceId: DeviceIdStore(secure),
+-      accessToken: () async => tokens.accessToken,
++      accessToken: () => refresher.accessToken(),
+     ),
+   );
++  refresher = TokenRefresher(
++    oidc: AppAuthOidcClient(),
++    tokens: tokens,
++    lock: runtime.store.refreshLock('background'),
++  );
+   try {
+     final userId = await runtime.rememberedUser();
+     if (userId == null) return null;
+diff --git a/mobile/lib/features/offline/draft_store.dart b/mobile/lib/features/offline/draft_store.dart
+--- a/mobile/lib/features/offline/draft_store.dart
++++ b/mobile/lib/features/offline/draft_store.dart
+@@ -11,6 +11,8 @@
+ import 'package:sqflite_common/sqlite_api.dart';
+ import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
+ 
++import '../../core/oidc_client.dart';
++import '../../core/token_refresher.dart';
+ import 'offline_models.dart';
+ 
+ const _schemaVersion = 1;
+@@ -281,6 +283,15 @@
+   Future<void> releaseLease(String owner, {String name = 'sender'}) =>
+       db.delete('lease', where: 'name = ? AND owner = ?', whereArgs: [name, owner]);
+ 
++  /// The token-refresh lock for [who] ('app' or 'background'): the same lease table, so it holds
++  /// across the app and the WorkManager isolate. [ttl] outlasts a slow refresh; a holder that
++  /// died frees it when it runs out.
++  RefreshLock refreshLock(String who,
++          {Duration ttl = const Duration(seconds: 60),
++          Duration poll = const Duration(milliseconds: 200),
++          Duration wait = const Duration(seconds: 90)}) =>
++      LeaseRefreshLock._(this, who, ttl, poll, wait);
++
+   // ------------------------------------------------------------ cache
+ 
+   Future<void> putCache(String key, Object json) => db.insert(
+@@ -296,3 +307,32 @@
+     );
+   }
+ }
++
++/// Lease name of the token-refresh lock.
++const refreshLeaseName = 'token-refresh';
++
++class LeaseRefreshLock implements RefreshLock {
++  LeaseRefreshLock._(this._store, this._who, this._ttl, this._poll, this._wait);
++  final DraftStore _store;
++  final String _who;
++  final Duration _ttl, _poll, _wait;
++  static var _seq = 0;
++
++  @override
++  Future<T> hold<T>(Future<T> Function() body) async {
++    // A new owner each time, so two holds from the same side never both get in.
++    final owner = '$_who-${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
++    final giveUp = DateTime.now().add(_wait);
++    while (!await _store.takeLease(owner, _ttl, name: refreshLeaseName)) {
++      if (DateTime.now().isAfter(giveUp)) {
++        throw OidcException(OidcFailure.failed, 'token refresh busy');
++      }
++      await Future<void>.delayed(_poll);
++    }
++    try {
++      return await body();
++    } finally {
++      await _store.releaseLease(owner, name: refreshLeaseName);
++    }
++  }
++}
+diff --git a/mobile/lib/main.dart b/mobile/lib/main.dart
+--- a/mobile/lib/main.dart
++++ b/mobile/lib/main.dart
+@@ -33,7 +33,10 @@
+   OfflineSync? offline;
+   if (AppConfig.offlineQueue) {
+     try {
+-      offline = OfflineSync(await OfflineRuntime.open(secure: store, api: api))..start();
++      final runtime = await OfflineRuntime.open(secure: store, api: api);
++      // From here the app and the background sender refresh tokens one at a time.
++      session.refresher.lock = runtime.store.refreshLock('app');
++      offline = OfflineSync(runtime)..start();
+       await scheduleBackgroundSend();
+     } catch (e) {
+       debugPrint('Offline queue unavailable, capture stays online-only: $e');
+diff --git a/mobile/lib/core/token_refresher.dart b/mobile/lib/core/token_refresher.dart
+new file mode 100644
+--- /dev/null
++++ b/mobile/lib/core/token_refresher.dart
+@@ -0,0 +1,84 @@
++import 'api_exception.dart';
++import 'auth_tokens.dart';
++import 'oidc_client.dart';
++
++/// Keeps token refreshes apart across the app and the background sender. Keycloak rotates
++/// refresh tokens (each works once), so two refreshes with the same token would get one of them
++/// invalid_grant. A0 code (CONSTITUTION 5).
++abstract class RefreshLock {
++  /// Runs [body] while no other holder runs. Throws [OidcException] ([OidcFailure.failed]) when
++  /// the lock can't be had in time.
++  Future<T> hold<T>(Future<T> Function() body);
++}
++
++/// One isolate only: refreshes inside the app wait for each other.
++class LocalRefreshLock implements RefreshLock {
++  Future<void> _tail = Future<void>.value();
++
++  @override
++  Future<T> hold<T>(Future<T> Function() body) {
++    final run = _tail.then((_) => body());
++    _tail = run.then((_) {}, onError: (Object _) {});
++    return run;
++  }
++}
++
++/// Gives tokens good for one API call, refreshing them at most once at a time. Always starts
++/// from the saved tokens, so a refresh by the other side (app or background) is picked up
++/// instead of sending a refresh token Keycloak has already revoked. A0 code (CONSTITUTION 5).
++class TokenRefresher {
++  TokenRefresher({
++    required OidcClient oidc,
++    required TokenStore tokens,
++    RefreshLock? lock,
++    DateTime Function()? clock,
++  })  : _oidc = oidc,
++        _tokens = tokens,
++        lock = lock ?? LocalRefreshLock(),
++        _now = clock ?? DateTime.now;
++
++  final OidcClient _oidc;
++  final TokenStore _tokens;
++  final DateTime Function() _now;
++
++  /// Shared with the background sender once the offline queue is open (main.dart).
++  RefreshLock lock;
++
++  /// The saved tokens, refreshed first when they are about to lapse. Null: no login (none saved,
++  /// or Keycloak rejected the refresh token: the tokens and profile are then cleared).
++  /// Throws [OidcException] for anything else (no internet, lock busy): the tokens are kept.
++  Future<AuthTokens?> fresh() => lock.hold(() async {
++        final saved = await _tokens.load();
++        if (saved == null) return null;
++        if (!saved.isExpiring(_now())) return saved;
++        final refreshToken = saved.refreshToken;
++        if (refreshToken == null) {
++          await _tokens.clear();
++          return null;
++        }
++        try {
++          final next = await _oidc.refresh(refreshToken);
++          // Saved before use: the old refresh token is revoked now.
++          await _tokens.save(next);
++          return next;
++        } on OidcException catch (e) {
++          if (e.failure != OidcFailure.rejected) rethrow;
++          // Rejected because the other side refreshed after the lock ran out: use its tokens.
++          final now = await _tokens.load();
++          if (now != null && now.refreshToken != refreshToken) return now;
++          await _tokens.clear();
++          return null;
++        }
++      });
++
++  /// For an [ApiClient]: the access token, or null when there is no login (the call is then a
++  /// 401 and the queue waits for sign-in). No internet throws [ApiException.network], so the
++  /// queue waits for the connection, not for a sign-in.
++  Future<String?> accessToken() async {
++    try {
++      return (await fresh())?.accessToken;
++    } on OidcException {
++      throw ApiException.network();
++    }
++  }
++}

@@ -1,0 +1,207 @@
+diff --git a/mobile/lib/app.dart b/mobile/lib/app.dart
+index 3d1cdd6..42d6c31 100644
+--- a/mobile/lib/app.dart
++++ b/mobile/lib/app.dart
+@@ -59,7 +59,7 @@ class PixorexApp extends StatefulWidget {
+   State<PixorexApp> createState() => _PixorexAppState();
+ }
+ 
+-class _PixorexAppState extends State<PixorexApp> {
++class _PixorexAppState extends State<PixorexApp> with WidgetsBindingObserver {
+   final _navigator = GlobalKey<NavigatorState>();
+   StreamSubscription<Uri>? _sub;
+   String? _openToken;
+@@ -74,11 +74,21 @@ class _PixorexAppState extends State<PixorexApp> {
+     widget.linkSource.initialLink().then((u) {
+       if (u != null) _onLink(u);
+     });
++    WidgetsBinding.instance.addObserver(this);
+     context.read<SessionController>().restore();
+   }
+ 
++  /// Opened offline from the cached profile: confirm it with the server when the app comes back.
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    final session = context.read<SessionController>();
++    if (state != AppLifecycleState.resumed || !session.offline) return;
++    unawaited(session.confirmProfile().catchError((Object _) {}, test: (e) => e is ApiException));
++  }
++
+   @override
+   void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
+     _sub?.cancel();
+     super.dispose();
+   }
+diff --git a/mobile/lib/core/auth_tokens.dart b/mobile/lib/core/auth_tokens.dart
+index 18736f6..670885c 100644
+--- a/mobile/lib/core/auth_tokens.dart
++++ b/mobile/lib/core/auth_tokens.dart
+@@ -52,5 +52,26 @@ class TokenStore {
+   }
+ 
+   Future<void> save(AuthTokens t) => _store.write(_key, jsonEncode(t.toJson()));
+-  Future<void> clear() => _store.delete(_key);
++
++  /// Deletes the tokens and the cached profile together.
++  Future<void> clear() async {
++    await _store.delete(_key);
++    await _store.delete(_profileKey);
++  }
++
++  /// The last `/me` answer, so the app can open signed in with no connection.
++  static const _profileKey = 'auth_profile';
++
++  Future<void> saveProfile(Map<String, dynamic> me) => _store.write(_profileKey, jsonEncode(me));
++
++  Future<Map<String, dynamic>?> loadProfile() async {
++    final raw = await _store.read(_profileKey);
++    if (raw == null) return null;
++    try {
++      return jsonDecode(raw) as Map<String, dynamic>;
++    } catch (_) {
++      await _store.delete(_profileKey);
++      return null;
++    }
++  }
+ }
+diff --git a/mobile/lib/core/oidc_client.dart b/mobile/lib/core/oidc_client.dart
+index e09e855..7c9b846 100644
+--- a/mobile/lib/core/oidc_client.dart
++++ b/mobile/lib/core/oidc_client.dart
+@@ -4,8 +4,10 @@ import 'package:flutter_appauth/flutter_appauth.dart';
+ import 'auth_tokens.dart';
+ import 'config.dart';
+ 
+-/// Why a sign-in did not produce tokens.
+-enum OidcFailure { cancelled, failed }
++/// Why a sign-in or refresh did not produce tokens. Only [rejected] (Keycloak answered
++/// invalid_grant: the refresh token is expired, revoked or for another session) means the
++/// saved login is gone; [failed] covers network errors and anything else, and keeps it.
++enum OidcFailure { cancelled, failed, rejected }
+ 
+ class OidcException implements Exception {
+   OidcException(this.failure, [this.message]);
+@@ -102,6 +104,8 @@ class AppAuthOidcClient implements OidcClient {
+   OidcException _map(PlatformException e) {
+     final text = '${e.code} ${e.message}'.toLowerCase();
+     final cancelled = text.contains('cancel') || text.contains('user_cancel');
+-    return OidcException(cancelled ? OidcFailure.cancelled : OidcFailure.failed, e.message);
++    if (cancelled) return OidcException(OidcFailure.cancelled, e.message);
++    if (text.contains('invalid_grant')) return OidcException(OidcFailure.rejected, e.message);
++    return OidcException(OidcFailure.failed, e.message);
+   }
+ }
+diff --git a/mobile/lib/features/auth/session_controller.dart b/mobile/lib/features/auth/session_controller.dart
+index e11bd24..5a1ad64 100644
+--- a/mobile/lib/features/auth/session_controller.dart
++++ b/mobile/lib/features/auth/session_controller.dart
+@@ -31,10 +31,15 @@ class SessionController extends ChangeNotifier {
+   String? _error;
+   AuthTokens? _current;
+   Future<AuthTokens?>? _refreshing;
++  bool _offline = false;
+ 
+   SessionStatus get status => _status;
+   Me? get me => _me;
+ 
++  /// True while the profile comes from the cache because `/me` couldn't be reached at launch.
++  /// [confirmProfile] clears it once the server answers.
++  bool get offline => _offline;
++
+   /// Last user-facing problem, shown on the sign-in screen. Cleared by [clearError].
+   String? get error => _error;
+ 
+@@ -44,7 +49,8 @@ class SessionController extends ChangeNotifier {
+     notifyListeners();
+   }
+ 
+-  /// On launch: reuse stored tokens, refresh if needed, then confirm with `/me`.
++  /// On launch: reuse stored tokens, refresh if needed, then confirm with `/me`. With no
++  /// connection the app opens signed in from the cached profile, and the tokens are kept.
+   Future<void> restore() async {
+     _current = await _tokens.load();
+     if (_current == null) {
+@@ -55,17 +61,30 @@ class SessionController extends ChangeNotifier {
+       await _loadMe();
+       _set(SessionStatus.signedIn);
+     } on ApiException catch (e) {
+-      // Offline at launch keeps the session; the app can still show the cached state later.
+-      if (e.isNetwork) {
+-        _set(SessionStatus.signedOut);
+-        _error = e.message;
+-        notifyListeners();
+-      } else {
++      if (!e.isNetwork) {
+         await _drop();
++        return;
++      }
++      final cached = await _tokens.loadProfile();
++      if (cached == null) {
++        // Never confirmed on this phone: sign in once online. The tokens stay for that launch.
++        _error = e.message;
++        _set(SessionStatus.signedOut);
++        return;
+       }
++      _me = Me.fromJson(cached);
++      _offline = true;
++      _set(SessionStatus.signedIn);
+     }
+   }
+ 
++  /// Confirms the cached profile with `/me` once the connection is back. Throws [ApiException];
++  /// a network error leaves the session as it is.
++  Future<void> confirmProfile() async {
++    await _loadMe();
++    notifyListeners();
++  }
++
+   /// Opens Keycloak in the system browser. [loginHint] is an email or E.164 phone.
+   Future<bool> signIn({String? loginHint}) async {
+     _error = null;
+@@ -109,7 +128,9 @@ class SessionController extends ChangeNotifier {
+   /// Contract 1.2: make [buId] the unit this device works in. No new sign-in and no token
+   /// change: the API keeps the active unit on this device's session. Throws [ApiException].
+   Future<void> switchUnit(String buId) async {
+-    _me = Me.fromJson(await api.put('/me/active-unit', body: {'bu_id': buId}));
++    final json = await api.put('/me/active-unit', body: {'bu_id': buId});
++    _me = Me.fromJson(json);
++    await _tokens.saveProfile(json);
+     notifyListeners();
+   }
+ 
+@@ -130,10 +151,15 @@ class SessionController extends ChangeNotifier {
+         return null;
+       }
+       try {
+-        _current = await _oidc.refresh(refreshToken);
+-        await _tokens.save(_current!);
++        final next = await _oidc.refresh(refreshToken);
++        // Saved before use: Keycloak may have rotated the refresh token.
++        await _tokens.save(next);
++        _current = next;
+         return _current;
+-      } on OidcException {
++      } on OidcException catch (e) {
++        // Only Keycloak's invalid_grant ends the login; a network error keeps the tokens, and
++        // this call fails as offline.
++        if (e.failure != OidcFailure.rejected) throw ApiException.network();
+         await _drop();
+         return null;
+       } finally {
+@@ -145,12 +171,15 @@ class SessionController extends ChangeNotifier {
+   Future<void> _loadMe() async {
+     final json = await api.get('/me');
+     _me = Me.fromJson(json);
++    _offline = false;
++    await _tokens.saveProfile(json);
+   }
+ 
+   Future<void> _drop({bool keepError = false}) async {
+     await _tokens.clear();
+     _current = null;
+     _me = null;
++    _offline = false;
+     if (!keepError) _error = null;
+     _set(SessionStatus.signedOut);
+   }

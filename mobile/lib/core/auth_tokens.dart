@@ -52,5 +52,26 @@ class TokenStore {
   }
 
   Future<void> save(AuthTokens t) => _store.write(_key, jsonEncode(t.toJson()));
-  Future<void> clear() => _store.delete(_key);
+
+  /// Deletes the tokens and the cached profile together.
+  Future<void> clear() async {
+    await _store.delete(_key);
+    await _store.delete(_profileKey);
+  }
+
+  /// The last `/me` answer, so the app can open signed in with no connection.
+  static const _profileKey = 'auth_profile';
+
+  Future<void> saveProfile(Map<String, dynamic> me) => _store.write(_profileKey, jsonEncode(me));
+
+  Future<Map<String, dynamic>?> loadProfile() async {
+    final raw = await _store.read(_profileKey);
+    if (raw == null) return null;
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      await _store.delete(_profileKey);
+      return null;
+    }
+  }
 }

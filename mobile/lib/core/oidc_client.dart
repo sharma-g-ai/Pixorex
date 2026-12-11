@@ -4,8 +4,10 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 import 'auth_tokens.dart';
 import 'config.dart';
 
-/// Why a sign-in did not produce tokens.
-enum OidcFailure { cancelled, failed }
+/// Why a sign-in or refresh did not produce tokens. Only [rejected] (Keycloak answered
+/// invalid_grant: the refresh token is expired, revoked or for another session) means the
+/// saved login is gone; [failed] covers network errors and anything else, and keeps it.
+enum OidcFailure { cancelled, failed, rejected }
 
 class OidcException implements Exception {
   OidcException(this.failure, [this.message]);
@@ -102,6 +104,8 @@ class AppAuthOidcClient implements OidcClient {
   OidcException _map(PlatformException e) {
     final text = '${e.code} ${e.message}'.toLowerCase();
     final cancelled = text.contains('cancel') || text.contains('user_cancel');
-    return OidcException(cancelled ? OidcFailure.cancelled : OidcFailure.failed, e.message);
+    if (cancelled) return OidcException(OidcFailure.cancelled, e.message);
+    if (text.contains('invalid_grant')) return OidcException(OidcFailure.rejected, e.message);
+    return OidcException(OidcFailure.failed, e.message);
   }
 }

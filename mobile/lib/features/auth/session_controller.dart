@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../core/api_exception.dart';
 import '../../core/auth_tokens.dart';
 import '../../core/oidc_client.dart';
+import '../../core/token_refresher.dart';
 import 'me.dart';
 
 enum SessionStatus { restoring, signedOut, signingIn, signedIn }
@@ -14,14 +15,20 @@ class SessionController extends ChangeNotifier {
   SessionController({
     required OidcClient oidc,
     required TokenStore tokens,
+    TokenRefresher? refresher,
     DateTime Function()? clock,
   })  : _oidc = oidc,
         _tokens = tokens,
-        _now = clock ?? DateTime.now;
+        _now = clock ?? DateTime.now,
+        refresher = refresher ?? TokenRefresher(oidc: oidc, tokens: tokens, clock: clock);
 
   final OidcClient _oidc;
   final TokenStore _tokens;
   final DateTime Function() _now;
+
+  /// Refreshes from the saved tokens; its lock is shared with the background sender once the
+  /// offline queue is open (main.dart).
+  final TokenRefresher refresher;
 
   /// Set after construction because [ApiClient] needs [accessToken] first.
   late ApiClient api;
@@ -31,9 +38,14 @@ class SessionController extends ChangeNotifier {
   String? _error;
   AuthTokens? _current;
   Future<AuthTokens?>? _refreshing;
+  bool _offline = false;
 
   SessionStatus get status => _status;
   Me? get me => _me;
+
+  /// True while the profile comes from the cache because `/me` couldn't be reached at launch.
+  /// [confirmProfile] clears it once the server answers.
+  bool get offline => _offline;
 
   /// Last user-facing problem, shown on the sign-in screen. Cleared by [clearError].
   String? get error => _error;
@@ -44,7 +56,8 @@ class SessionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// On launch: reuse stored tokens, refresh if needed, then confirm with `/me`.
+  /// On launch: reuse stored tokens, refresh if needed, then confirm with `/me`. With no
+  /// connection the app opens signed in from the cached profile, and the tokens are kept.
   Future<void> restore() async {
     _current = await _tokens.load();
     if (_current == null) {
@@ -55,15 +68,28 @@ class SessionController extends ChangeNotifier {
       await _loadMe();
       _set(SessionStatus.signedIn);
     } on ApiException catch (e) {
-      // Offline at launch keeps the session; the app can still show the cached state later.
-      if (e.isNetwork) {
-        _set(SessionStatus.signedOut);
-        _error = e.message;
-        notifyListeners();
-      } else {
+      if (!e.isNetwork) {
         await _drop();
+        return;
       }
+      final cached = await _tokens.loadProfile();
+      if (cached == null) {
+        // Never confirmed on this phone: sign in once online. The tokens stay for that launch.
+        _error = e.message;
+        _set(SessionStatus.signedOut);
+        return;
+      }
+      _me = Me.fromJson(cached);
+      _offline = true;
+      _set(SessionStatus.signedIn);
     }
+  }
+
+  /// Confirms the cached profile with `/me` once the connection is back. Throws [ApiException];
+  /// a network error leaves the session as it is.
+  Future<void> confirmProfile() async {
+    await _loadMe();
+    notifyListeners();
   }
 
   /// Opens Keycloak in the system browser. [loginHint] is an email or E.164 phone.
@@ -109,7 +135,9 @@ class SessionController extends ChangeNotifier {
   /// Contract 1.2: make [buId] the unit this device works in. No new sign-in and no token
   /// change: the API keeps the active unit on this device's session. Throws [ApiException].
   Future<void> switchUnit(String buId) async {
-    _me = Me.fromJson(await api.put('/me/active-unit', body: {'bu_id': buId}));
+    final json = await api.put('/me/active-unit', body: {'bu_id': buId});
+    _me = Me.fromJson(json);
+    await _tokens.saveProfile(json);
     notifyListeners();
   }
 
@@ -124,18 +152,20 @@ class SessionController extends ChangeNotifier {
   Future<AuthTokens?> _refresh() {
     // One refresh at a time: parallel calls share the same result.
     return _refreshing ??= () async {
-      final refreshToken = _current?.refreshToken;
-      if (refreshToken == null) {
-        await _drop();
-        return null;
-      }
       try {
-        _current = await _oidc.refresh(refreshToken);
-        await _tokens.save(_current!);
+        // From the saved tokens, under the lock shared with the background sender: if it has
+        // refreshed meanwhile, its new tokens are used and the app's revoked ones never sent.
+        final next = await refresher.fresh();
+        if (next == null) {
+          // No refresh token, or Keycloak answered invalid_grant: the login is gone.
+          await _drop();
+          return null;
+        }
+        _current = next;
         return _current;
       } on OidcException {
-        await _drop();
-        return null;
+        // A network error (or the lock busy) keeps the tokens; this call fails as offline.
+        throw ApiException.network();
       } finally {
         _refreshing = null;
       }
@@ -145,12 +175,15 @@ class SessionController extends ChangeNotifier {
   Future<void> _loadMe() async {
     final json = await api.get('/me');
     _me = Me.fromJson(json);
+    _offline = false;
+    await _tokens.saveProfile(json);
   }
 
   Future<void> _drop({bool keepError = false}) async {
     await _tokens.clear();
     _current = null;
     _me = null;
+    _offline = false;
     if (!keepError) _error = null;
     _set(SessionStatus.signedOut);
   }

@@ -18,7 +18,7 @@ from app.auth.keycloak_admin import KeycloakAdmin
 from app.core.db import Conn, Pool
 from app.core.logging import configure_logging
 from app.services import keycloak_events
-from app.workers import jobs, outbox
+from app.workers import jobs, ocr_pipeline, outbox
 from app.workers.settings import WorkerSettings, get_worker_settings
 
 _log = structlog.get_logger("pixorex.worker")
@@ -47,6 +47,8 @@ async def claim_loop(pool: Pool, settings: WorkerSettings, stop: asyncio.Event) 
     while not stop.is_set():
         try:
             handled = await outbox.run_due(pool, settings, stop=stop)
+            # Offline capture pilot: text-only extraction jobs (extraction.ocr_run).
+            handled += await ocr_pipeline.run_due(pool, settings, stop=stop)
             if handled:
                 _log.info("outbox_done", events=handled)
         except Exception:
@@ -115,6 +117,8 @@ async def main() -> None:
                     except (httpx.HTTPError, RuntimeError) as exc:
                         _log.warning("keycloak_reconcile_failed", error=type(exc).__name__)
                 sent = await outbox.run_due(pool, settings)
+                if settings.worker_role == "all":
+                    sent += await ocr_pipeline.run_due(pool, settings, stop=stop)
                 if sent:
                     _log.info("outbox_done", events=sent)
             except Exception:

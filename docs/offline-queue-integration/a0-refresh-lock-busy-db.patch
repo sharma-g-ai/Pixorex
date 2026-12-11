@@ -1,0 +1,50 @@
+diff --git a/mobile/lib/features/offline/draft_store.dart b/mobile/lib/features/offline/draft_store.dart
+--- a/mobile/lib/features/offline/draft_store.dart
++++ b/mobile/lib/features/offline/draft_store.dart
+@@ -285,11 +285,12 @@
+ 
+   /// The token-refresh lock for [who] ('app' or 'background'): the same lease table, so it holds
+   /// across the app and the WorkManager isolate. [ttl] outlasts a slow refresh; a holder that
+-  /// died frees it when it runs out.
++  /// died frees it when it runs out. [wait] is shorter than [ttl]: a waiter gives up as offline
++  /// (the app then opens from its cached profile) rather than sit on a lease nobody will free.
+   RefreshLock refreshLock(String who,
+           {Duration ttl = const Duration(seconds: 60),
+           Duration poll = const Duration(milliseconds: 200),
+-          Duration wait = const Duration(seconds: 90)}) =>
++          Duration wait = const Duration(seconds: 30)}) =>
+       LeaseRefreshLock._(this, who, ttl, poll, wait);
+ 
+   // ------------------------------------------------------------ cache
+@@ -323,7 +324,7 @@
+     // A new owner each time, so two holds from the same side never both get in.
+     final owner = '$_who-${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
+     final giveUp = DateTime.now().add(_wait);
+-    while (!await _store.takeLease(owner, _ttl, name: refreshLeaseName)) {
++    while (!await _tryTake(owner)) {
+       if (DateTime.now().isAfter(giveUp)) {
+         throw OidcException(OidcFailure.failed, 'token refresh busy');
+       }
+@@ -332,7 +333,21 @@
+     try {
+       return await body();
+     } finally {
+-      await _store.releaseLease(owner, name: refreshLeaseName);
++      try {
++        await _store.releaseLease(owner, name: refreshLeaseName);
++      } on DatabaseException {
++        // Still busy: the lease frees itself after [_ttl].
++      }
++    }
++  }
++
++  /// "database is locked" (the other connection is writing past busy_timeout) counts as taken:
++  /// try again, never fail the caller with a database error.
++  Future<bool> _tryTake(String owner) async {
++    try {
++      return await _store.takeLease(owner, _ttl, name: refreshLeaseName);
++    } on DatabaseException {
++      return false;
+     }
+   }
+ }

@@ -1,6 +1,7 @@
 """Worker settings, checked at start. TODO (A0, PX-10-T03): secrets from Vault."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from psycopg.conninfo import conninfo_to_dict
@@ -41,6 +42,33 @@ class WorkerSettings(BaseSettings):
     openai_model: str = "gpt-5.6-terra"
     ai_timeout_s: float = 60.0
 
+    # Offline capture pilot: text-only extraction (docs/offline-queue-pilot/ai-provider.md).
+    # Its own provider settings: the V1 openai_* values above are never used for it.
+    ocr_ai_provider: Literal["stub", "openai_compatible"] = "stub"
+    ocr_ai_url: str = ""
+    ocr_ai_api_key: SecretStr | None = None
+    ocr_ai_model: str = "stub-v1"
+    ocr_ai_reasoning_effort: str | None = None
+    ocr_ai_json_mode: bool = True
+    ocr_ai_timeout_s: float = 60.0
+    ocr_ai_stub_log: Path | None = None  # JSON Lines request log of the stub (Gate 1)
+    ocr_ai_stub_faults: Path | None = None  # one-shot fault switches for the stub (Gate 2)
+    ocr_text_format: Literal["layout", "flat"] = "layout"
+    ocr_include_barcodes: bool = True
+    ocr_lease_margin_s: float = 30.0  # the lease is the AI timeout plus this
+    ocr_retry_rule: Literal["hold", "deadline"] = "hold"  # O-20 / P-12, compared in Gate 2
+    ocr_backoff_initial_s: float = 2.0
+    ocr_backoff_max_s: float = 30.0
+    ocr_retry_horizon_s: float = 4 * 3600.0  # hold: park after this
+    ocr_deadline_s: float = 180.0  # production's rule: the attempt ends (and counts) after this
+    ocr_config_retry_s: float = 60.0  # jobs wait this long while a configuration is paused
+    ocr_breaker_consecutive: int = 3
+    ocr_breaker_window_failures: int = 5
+    ocr_breaker_window_s: float = 60.0
+    ocr_breaker_cool_down_s: float = 30.0
+    ocr_breaker_cool_down_max_s: float = 300.0
+    ocr_auto_redrive_per_tick: int = 5
+
     invite_base_url: AnyHttpUrl = AnyHttpUrl("http://localhost:5173")  # the web app
     smtp_host: str = "localhost"
     smtp_port: int = 1025
@@ -58,6 +86,7 @@ class WorkerSettings(BaseSettings):
         "minio_access_key",
         "minio_secret_key",
         "openai_api_key",
+        "ocr_ai_api_key",
         "keycloak_admin_secret",
         mode="before",
     )

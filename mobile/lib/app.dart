@@ -15,6 +15,12 @@ import 'features/auth/sign_in_screen.dart';
 import 'features/auth/splash_screen.dart';
 import 'features/home/home_screen.dart';
 import 'core/secure_store.dart';
+import 'features/offline/offline_queue_button.dart';
+import 'features/offline/offline_queue_screen.dart';
+import 'features/offline/offline_save.dart';
+import 'features/offline/offline_scan_repository.dart';
+import 'features/offline/offline_sync.dart';
+import 'features/offline/sender.dart';
 import 'core/api_exception.dart';
 import 'features/scan/location_pick.dart';
 import 'features/scan/my_scans_screen.dart';
@@ -45,6 +51,7 @@ class PixorexApp extends StatefulWidget {
     required this.linkSource,
     this.photoSource,
     this.store = const PlatformSecureStore(),
+    this.offline,
   });
   final InviteRepository invites;
   final LinkSource linkSource;
@@ -55,11 +62,14 @@ class PixorexApp extends StatefulWidget {
   /// Where small per-phone settings live (the last location per unit).
   final SecureStore store;
 
+  /// Offline capture pilot: the phone's queue and its sender. Null: online capture only.
+  final OfflineSync? offline;
+
   @override
   State<PixorexApp> createState() => _PixorexAppState();
 }
 
-class _PixorexAppState extends State<PixorexApp> {
+class _PixorexAppState extends State<PixorexApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
   StreamSubscription<Uri>? _sub;
   String? _openToken;
@@ -74,11 +84,21 @@ class _PixorexAppState extends State<PixorexApp> {
     widget.linkSource.initialLink().then((u) {
       if (u != null) _onLink(u);
     });
+    WidgetsBinding.instance.addObserver(this);
     context.read<SessionController>().restore();
+  }
+
+  /// Opened offline from the cached profile: confirm it with the server when the app comes back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final session = context.read<SessionController>();
+    if (state != AppLifecycleState.resumed || !session.offline) return;
+    unawaited(session.confirmProfile().catchError((Object _) {}, test: (e) => e is ApiException));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     super.dispose();
   }
@@ -118,20 +138,26 @@ class _PixorexAppState extends State<PixorexApp> {
       navigatorKey: _navigator,
       builder: (context, child) =>
           AnnotatedRegion<SystemUiOverlayStyle>(value: brandSystemBars, child: child!),
-      home: _AuthGate(photoSource: widget.photoSource ?? DevicePhotoSource.new, store: widget.store),
+      home: _AuthGate(
+        photoSource: widget.photoSource ?? DevicePhotoSource.new,
+        store: widget.store,
+        offline: widget.offline,
+      ),
     );
   }
 }
 
 class _AuthGate extends StatelessWidget {
-  const _AuthGate({required this.photoSource, required this.store});
+  const _AuthGate({required this.photoSource, required this.store, this.offline});
   final PhotoSource Function() photoSource;
   final SecureStore store;
+  final OfflineSync? offline;
 
   @override
   Widget build(BuildContext context) {
     // The active unit too: switching units in Profile rebuilds every screen for the new one.
     final (status, _) = context.select<SessionController, (SessionStatus, String?)>((s) => (s.status, s.me?.activeBuId));
+    if (status == SessionStatus.signedOut) offline?.signedOut();
     return switch (status) {
       SessionStatus.restoring => const SplashScreen(),
       SessionStatus.signedIn => _signedIn(context),
@@ -143,9 +169,30 @@ class _AuthGate extends StatelessWidget {
     final session = context.read<SessionController>();
     final unit = session.me == null ? null : activeUnit(session.me!);
     final buId = unit?.buId;
-    final scans = ScanRepository(session.api, buId: buId);
+    final sync = offline;
+    final scans = sync == null
+        ? ScanRepository(session.api, buId: buId)
+        : OfflineScanRepository(session.api, sync.runtime, buId: buId);
     if (buId == null) return HomeShell(scans: scans);
     final nav = Navigator.of(context);
+    final userId = session.me!.userId;
+    OfflineCapture? offlineCapture;
+    VoidCallback? openQueue;
+    if (sync != null && scans is OfflineScanRepository) {
+      sync.signedIn(userId);
+      scans.prefetch(buId); // types and locations, so the next scan can start offline
+      offlineCapture = OfflineCapture(repo: scans, sync: sync, userId: userId, buId: buId);
+      openQueue = () => nav.push(MaterialPageRoute<void>(
+            builder: (_) => OfflineQueueScreen(
+              userId: userId,
+              store: sync.runtime.store,
+              capture: sync.runtime.capture,
+              refresh: sync.changes,
+              types: () async => (await sync.runtime.types(buId, refresh: false))?.types ?? const [],
+              sendNow: () async => await sync.sendNow() ?? SendReport(SendStop.finished),
+            ),
+          ));
+    }
     late final Future<bool> Function(MyScan old) retake;
 
     NewScanFlow flow({RetakeOf? retakeOf}) => NewScanFlow(
@@ -156,6 +203,8 @@ class _AuthGate extends StatelessWidget {
           unitName: unit!.name ?? '',
           tenantName: session.me!.tenantName,
           retakeOf: retakeOf,
+          offline: offlineCapture,
+          onOfflineQueue: openQueue,
           onMyScans: retakeOf == null ? () => openMyScans(nav, scans, unit.name ?? '', retake) : null,
         );
     retake = retakeWith(nav, scans, flow, photoSource);
@@ -166,6 +215,9 @@ class _AuthGate extends StatelessWidget {
       onNewScan: () => nav.push(MaterialPageRoute<void>(builder: (_) => flow())),
       onMyScans: ({String? tab}) => openMyScans(nav, scans, unit!.name ?? '', retake, tab: tab),
       onRetake: retake,
+      headerAction: sync == null || openQueue == null
+          ? null
+          : OfflineQueueButton(sync: sync, userId: userId, onOpen: openQueue),
     );
   }
 }
