@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -15,10 +17,13 @@ import 'features/offline/offline_runtime.dart';
 import 'features/offline/offline_sync.dart';
 import 'features/auth/invite_repository.dart';
 import 'features/auth/session_controller.dart';
+import 'features/scan/photo_leftovers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  // Plain photo copies left in the cache by earlier versions, or by a crash mid-photo.
+  unawaited(PhotoLeftovers().clear());
 
   const store = PlatformSecureStore();
   final session = SessionController(oidc: AppAuthOidcClient(), tokens: TokenStore(store));

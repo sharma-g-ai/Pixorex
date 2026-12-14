@@ -4,6 +4,8 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'photo_leftovers.dart';
+
 /// Where photos come from: the in-app camera (viewfinder + shutter), the gallery or the
 /// phone's own camera app. A seam so screens can be tested without a camera.
 /// Each call returns the raw bytes, or null when the technician backs out.
@@ -24,13 +26,17 @@ class PhotoSourceException implements Exception {
 
 /// The phone's back camera through the `camera` plugin, plus `image_picker`.
 class DevicePhotoSource implements PhotoSource {
-  DevicePhotoSource({ImagePicker? picker}) : _picker = picker ?? ImagePicker() {
+  DevicePhotoSource({ImagePicker? picker, PhotoLeftovers? leftovers})
+      : _picker = picker ?? ImagePicker(),
+        _leftovers = leftovers ?? PhotoLeftovers() {
     // Android takes the camera away while another screen is in front (the gallery, the
     // phone's camera app, the lock screen); the preview then stays black. Let it go when
     // the app is hidden and start it again on return, as the camera plugin asks.
     _life = AppLifecycleListener(onInactive: _release, onResume: _restart);
   }
   final ImagePicker _picker;
+  // Deletes the plain copies the camera and picker leave in the cache after each photo.
+  final PhotoLeftovers _leftovers;
   final _ready = ValueNotifier<CameraController?>(null);
   final _problem = ValueNotifier<String?>(null);
   Future<void>? _starting;
@@ -105,7 +111,7 @@ class DevicePhotoSource implements PhotoSource {
     final c = _ready.value;
     if (c == null || c.value.isTakingPicture) return null;
     try {
-      return await (await c.takePicture()).readAsBytes();
+      return await _leftovers.read(await c.takePicture());
     } on CameraException {
       throw const PhotoSourceException("The photo wasn't taken. Hold steady and try again.");
     }
@@ -118,8 +124,12 @@ class DevicePhotoSource implements PhotoSource {
   Future<Uint8List?> systemCamera() => _pick(ImageSource.camera);
 
   /// `imageQuality` makes iOS hand back a JPEG instead of HEIC.
-  Future<Uint8List?> _pick(ImageSource source) async =>
-      (await _picker.pickImage(source: source, imageQuality: 92, requestFullMetadata: false))?.readAsBytes();
+  Future<Uint8List?> _pick(ImageSource source) async {
+    final picked = await _picker.pickImage(source: source, imageQuality: 92, requestFullMetadata: false);
+    if (picked != null) return _leftovers.read(picked);
+    await _leftovers.clear(); // backed out: the phone's camera app may still have left a file
+    return null;
+  }
 
   @override
   Future<void> dispose() async {
