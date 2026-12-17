@@ -19,7 +19,6 @@ export interface ExportScope {
 const exportColumns: { key: ExportColumn; label: string }[] = [
   { key: 'field_values', label: 'Extracted field values' },
   { key: 'ai_vs_technician', label: 'AI value next to technician value' },
-  { key: 'review_decision', label: 'Review decision and reviewer' },
 ]
 
 interface ExportDialogProps {

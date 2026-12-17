@@ -10,13 +10,13 @@ const unit = (
   bu_id: string,
   name: string,
   bu_admin: typeof rk | null,
-  waiting = 0,
+  scans = 0,
 ): BusinessUnit => ({
   bu_id,
   name,
   facility_name: name,
   bu_admin,
-  waiting_count: waiting,
+  scans_this_month: scans,
   locations_status: 'published',
 })
 const units = [
@@ -67,9 +67,9 @@ describe('editOptions', () => {
 })
 
 describe('removeOptions', () => {
-  it('GIVEN R. Kowalski THEN lists only their units with waiting scans', () => {
+  it('GIVEN R. Kowalski THEN lists only their units with their scans this month', () => {
     expect(removeOptions(admin, units)).toEqual([
-      { bu_id: 'p04', name: 'Plant 04', note: '23 waiting scans' },
+      { bu_id: 'p04', name: 'Plant 04', note: '23 scans this month' },
     ])
   })
 })

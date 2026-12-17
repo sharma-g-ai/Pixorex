@@ -24,7 +24,7 @@ Map<String, dynamic> fieldJson(String key, String label, String? value,
     };
 
 /// Design 57, with no photos (signed links don't load in tests).
-Map<String, dynamic> valve({String processing = 'ready_to_review', String review = 'draft'}) => {
+Map<String, dynamic> valve({String processing = 'ready_to_review', String? review}) => {
       'scan_id': 's1',
       'record_no': 'REC-71',
       'bu_id': 'b1',
@@ -62,7 +62,7 @@ class ReviewApi {
     final o = override?.call(r);
     if (o != null) return o;
     if (r.url.path.endsWith('/revisions')) {
-      return json({'revision_id': 'r1', 'revision_no': 1, 'origin': 'technician_review', 'empty_required_fields': [], 'review_status': 'waiting_for_approval'}, 201);
+      return json({'revision_id': 'r1', 'revision_no': 1, 'origin': 'technician_review', 'empty_required_fields': [], 'review_status': 'submitted'}, 201);
     }
     return json(scan);
   }
@@ -98,7 +98,7 @@ Future<(ReviewApi, List<bool?>)> pumpReview(WidgetTester t, {ReviewApi? api, boo
 }
 
 bool submitOn(WidgetTester t) =>
-    t.widget<PillButton>(find.byWidgetPredicate((w) => w is PillButton && w.label.startsWith('Submit for review'))).onPressed != null;
+    t.widget<PillButton>(find.byWidgetPredicate((w) => w is PillButton && w.label.startsWith('Submit'))).onPressed != null;
 
 /// Scrolls the review list (text fields have scrollables of their own).
 Future<void> scrollTo(WidgetTester t, Finder f) async {
@@ -163,7 +163,7 @@ void main() {
     expect(find.text('REQUIRED'), findsOneWidget);
     await scrollTo(t, find.text('Grundfos'));
     expect(find.text('Looks right'), findsWidgets);
-    expect(find.text('Submit for review · 2 left to check'), findsOneWidget);
+    expect(find.text('Submit · 2 left to check'), findsOneWidget);
     expect(submitOn(t), isFalse);
   });
 
@@ -198,10 +198,9 @@ void main() {
     await t.tap(find.widgetWithText(PillButton, 'Mark unreadable'));
     await t.pumpAndSettle();
     expect(find.text('Marked unreadable'), findsOneWidget);
-    expect(find.text('The reviewer sees this was checked, not skipped'), findsNothing);
     expect(find.text('3 of 3 checked'), findsOneWidget);
 
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     expect(api.revisions.single, {
       'fields': [
@@ -222,14 +221,14 @@ void main() {
     await t.tap(find.text('Keep as is').first);
     await t.pumpAndSettle();
 
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     expect(find.text('1 required field is empty'), findsOneWidget);
     await t.tap(find.text('Fill it in'));
     await t.pumpAndSettle();
     expect(api.revisions, isEmpty);
 
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     await t.tap(find.text('Submit anyway'));
     await t.pumpAndSettle();
@@ -281,14 +280,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Keep as is').first);
     await t.pumpAndSettle();
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     await t.tap(find.text('Submit anyway'));
     await t.pumpAndSettle();
-    expect(find.text("Couldn't send. Check your connection and tap Submit for review again."), findsOneWidget);
+    expect(find.text("Couldn't send. Check your connection and tap Submit again."), findsOneWidget);
 
     down = false;
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     await t.tap(find.text('Submit anyway'));
     await t.pumpAndSettle();
@@ -304,7 +303,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Keep as is').first);
     await t.pumpAndSettle();
-    await t.tap(find.text('Submit for review'));
+    await t.tap(find.text('Submit'));
     await t.pumpAndSettle();
     await t.tap(find.text('Submit anyway'));
     await t.pumpAndSettle();
@@ -323,10 +322,10 @@ void main() {
     expect(find.text('Low confidence · 42%'), findsOneWidget);
   });
 
-  testWidgets('GIVEN a submitted scan WHEN opened THEN it says it is with the reviewer', (t) async {
-    final api = ReviewApi()..scan = valve(review: 'waiting_for_approval');
+  testWidgets('GIVEN a submitted scan WHEN opened THEN it says there is nothing more to do', (t) async {
+    final api = ReviewApi()..scan = valve(review: 'submitted');
     await pumpReview(t, api: api);
-    expect(find.text('With the reviewer'), findsOneWidget);
-    expect(find.textContaining('Submit for review'), findsNothing);
+    expect(find.text('Nothing more to do.'), findsOneWidget);
+    expect(find.widgetWithText(PillButton, 'Submit'), findsNothing);
   });
 }

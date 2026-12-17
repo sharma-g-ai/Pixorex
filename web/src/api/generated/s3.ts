@@ -377,7 +377,7 @@ export interface paths {
          * Create a scan (repeat-safe)
          * @description Contract ref 2.21 in the API Contracts doc.
          *
-         *     Idempotency-Key must equal client_capture_id. Pins the type's active extraction_contract and saves location_path_snapshot. retake_of_scan_id: original must be the caller's and rejected, or a draft that failed (retries left or not); it becomes closed. Screens T 32-46, 65-66, 71-72.
+         *     Idempotency-Key must equal client_capture_id. Pins the type's active extraction_contract and saves location_path_snapshot. retake_of_scan_id: original must be the caller's, not submitted, and failed (retries left or not); it becomes closed. Screens T 32-46, 65-66, 71-72.
          */
         post: operations["createScan"];
         delete?: never;
@@ -421,7 +421,7 @@ export interface paths {
          * All photos sent; extraction queued (ACK < 500 ms)
          * @description Contract ref 2.23 in the API Contracts doc.
          *
-         *     Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78. With ocr_texts the event carries the text and the AI extracts from it, not from the photos. For a scan created without a type, the same single AI call picks the unit's published type the label fits (confidence 0.75 or more) or creates and publishes a new one (created_via ai_assist, audited as the technician), then fills its fields; the scan and the attempt take its contract (auto schema selection, 27 Nov 2026).
+         *     Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78. The event carries ocr_texts and the AI fills the scan's type from that text with the tested prompt; photos are never sent. Without ocr_texts the attempt fails (Retry or Retake). Auto schema selection and the general photo prompt were removed on 15 Dec 2026.
          */
         post: operations["confirmUpload"];
         delete?: never;
@@ -441,7 +441,7 @@ export interface paths {
          * Scan with photos and AI result
          * @description Contract ref 2.24 in the API Contracts doc.
          *
-         *     Own technician, admins of the unit, or the technician assigned to review it. Screens T 53-54, 57, 78-79.
+         *     Own technician, or admins of the unit. Screens T 53-54, 57, 78-79.
          */
         get: operations["getScan"];
         put?: never;
@@ -474,28 +474,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/scans/{scanId}/re-extract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Re-extract as another equipment type
-         * @description Contract ref 2.26 in the API Contracts doc.
-         *
-         *     Type mismatch path. Sets the scan's equipment_type_id and contract_id to the new type's active contract; trigger re_extract. Screen T 54.
-         */
-        post: operations["reExtract"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/scans/{scanId}/discard": {
         parameters: {
             query?: never;
@@ -506,10 +484,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Discard a scan before it is submitted for review
+         * Discard a scan before it is submitted
          * @description Contract ref 2.27 in the API Contracts doc.
          *
-         *     review_status becomes discarded. Screens T 55-56.
+         *     review_status becomes discarded. Audit (review). Screens T 55-56.
          */
         post: operations["discardScan"];
         delete?: never;
@@ -586,6 +564,8 @@ export interface components {
             /** @description What the field is and where it usually appears on the label. Sent to the AI with every scan. Blank means none. Replaces format_rule (change request 18 Nov 2026). */
             description?: string | null;
             is_unique_in_unit?: boolean;
+            /** @description Inventory counts this type's scans per value of this field ("Count scans by this field"). At most one per type; text or number only; always required, so true also sets is_required. Choosing another field moves it there (change request 14 Dec 2026). */
+            is_primary_key?: boolean;
             /** @description 0 to 1, default 0.85 */
             flag_below_confidence?: number;
         };
@@ -629,8 +609,11 @@ export interface components {
          * @enum {string}
          */
         ProcessingStatus: "uploading" | "extracting" | "ready_to_review" | "failed" | "retake_required";
-        /** @enum {string} */
-        ReviewStatus: "draft" | "waiting_for_approval" | "approved" | "rejected" | "closed" | "discarded";
+        /**
+         * @description Null until the technician submits the scan.
+         * @enum {string|null}
+         */
+        ReviewStatus: "submitted" | "closed" | "discarded" | null;
         Photo: {
             photo_no: number;
             /**
@@ -655,6 +638,8 @@ export interface components {
             label: string;
             data_type: components["schemas"]["DataType"];
             is_required: boolean;
+            /** @description The field Inventory counts this type's scans by (change request 14 Dec 2026). It needs a value before Submit; submit_anyway and unreadable don't get past it (409 /problems/count-field-empty). Always also is_required. */
+            is_primary_key?: boolean;
             /** @description What the field is, as the BU Admin wrote it. Null when none. */
             description?: string | null;
             /**
@@ -667,23 +652,6 @@ export interface components {
             confidence: number | null;
             /** @description low_confidence is confidence below the field's own flag_below_confidence (equal is not flagged). format_failed means the value does not fit the field's type. critical_not_found only appears on scans made before 18 Nov 2026. */
             flag_reasons: ("low_confidence" | "format_failed" | "no_confidence" | "missing_required" | "critical_not_found")[];
-            /** @description Only while the scan is rejected - what the technician sent for this field in the rejected revision (Was, screen T 69). Null otherwise. */
-            submitted?: components["schemas"]["SubmittedField"] | null;
-        };
-        SubmittedField: {
-            /** @enum {string} */
-            verification_state: "accepted" | "corrected" | "unreadable" | "left_empty";
-            value: string | null;
-            unreadable_reason: string | null;
-            note: string | null;
-        };
-        /** @description Why the reviewer sent the scan back (screens T 68-69). */
-        Rejection: {
-            /** @enum {string} */
-            category: "image_unclear" | "data_correction_needed" | "wrong_equipment_type" | "other";
-            note: string | null;
-            reviewer_name: string;
-            decided_at: components["schemas"]["Timestamp"];
         };
         Scan: {
             scan_id: components["schemas"]["Uuid"];
@@ -691,7 +659,7 @@ export interface components {
             bu_id: components["schemas"]["Uuid"];
             /**
              * Format: uuid
-             * @description Null until the AI has picked the type (auto schema selection).
+             * @description The unit's type the scan took when it was created. Null only on scans made before 15 Dec 2026 that waited for auto selection.
              */
             equipment_type_id: string | null;
             equipment_type_name?: string | null;
@@ -707,14 +675,15 @@ export interface components {
             attempts_used: number;
             latest_attempt?: components["schemas"]["AttemptSummary"];
             fields?: components["schemas"]["AiField"][];
-            /** @description Set while review_status is rejected, otherwise null. */
-            rejection?: components["schemas"]["Rejection"] | null;
             captured_at: components["schemas"]["Timestamp"];
         };
         ScanCreate: {
             /** @description Made on the phone, equals Idempotency-Key */
             client_capture_id: components["schemas"]["Uuid"];
-            /** @description Optional. Left out, the AI picks the type from the label in the worker, or creates one (auto schema selection, change request of 27 Nov 2026). A retake sends the old scan's type. */
+            /**
+             * @deprecated
+             * @description Deprecated and ignored. Every scan, retakes too, takes the unit's most recently published type (no type picker, 15 Dec 2026).
+             */
             equipment_type_id?: components["schemas"]["Uuid"];
             location_node_id: components["schemas"]["Uuid"];
             photo_count: number;
@@ -1454,6 +1423,8 @@ export interface operations {
                     /** @description What the field is and where it usually appears on the label. Sent to the AI with every scan. Blank means none. */
                     description?: string | null;
                     is_unique_in_unit?: boolean;
+                    /** @description See FieldInput.is_primary_key. is_required can't be set false while this is true. */
+                    is_primary_key?: boolean;
                     /** @description 0 to 1, default 0.85 */
                     flag_below_confidence?: number;
                 };
@@ -1714,7 +1685,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Optional. The text the phone read from each photo with ML Kit OCR, in photo order. When sent, the AI reads this text instead of the photos; a retry or re-extract sends the same text again. */
+        /** @description Needed for extraction. The text the phone read from each photo with ML Kit OCR, in photo order; the AI reads only this text, never the photos. The body may still be left out (ML Kit read nothing) so the scan is not stuck while uploading - the upload is accepted and attempt 1 then fails, which offers the technician Retry and Retake. A retry sends the same text again. */
         requestBody?: {
             content: {
                 "application/json": {
@@ -1803,50 +1774,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description Not failed, or 3 attempts used (retake only). Problem types: /problems/invalid-state, /problems/scan-attempts-used. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    reExtract: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated UUID that makes a retried request safe. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                scanId: components["parameters"]["ScanId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    equipment_type_id: components["schemas"]["Uuid"];
-                };
-            };
-        };
-        responses: {
-            /** @description Attempt queued */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttemptSummary"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description 3 attempts used, wrong state, or type not published. Problem types: /problems/scan-attempts-used, /problems/invalid-state, /problems/type-not-published. */
             409: {
                 headers: {
                     [name: string]: unknown;

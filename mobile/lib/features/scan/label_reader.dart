@@ -19,6 +19,11 @@ class LabelReadException implements Exception {
 }
 
 /// On-device ML Kit text recognition (Latin script). Nothing leaves the phone here.
+///
+/// Each read still pauses the UI for 50-200 ms once (async check on the RMX3710, 4 Dec 2026):
+/// the plugin builds its answer on Android's main thread, which since Flutter 3.29 also runs
+/// Dart. Reading from a background isolate or from raw NV21 pixels did not change that, and NV21
+/// changed the text read; only a change inside the plugin would.
 class MlKitLabelReader implements LabelReader {
   final _recognizer = TextRecognizer();
 

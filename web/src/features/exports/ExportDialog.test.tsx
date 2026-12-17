@@ -15,11 +15,11 @@ vi.mock('../../lib/download', async (importOriginal) => ({
 
 const handlers = { onClose: vi.fn(), onQueued: vi.fn(), onDownloaded: vi.fn() }
 const scopes = [
-  { key: 'view', label: 'What you see', filters: { bu_id: 'p04', review_status: 'waiting' } },
+  { key: 'view', label: 'What you see', filters: { bu_id: 'p04', review_status: 'not_submitted' } },
   {
-    key: 'approved',
-    label: 'Approved scans only',
-    filters: { bu_id: 'p04', review_status: 'approved' },
+    key: 'submitted',
+    label: 'Submitted scans only',
+    filters: { bu_id: 'p04', review_status: 'submitted' },
   },
 ]
 
@@ -44,7 +44,7 @@ describe('Export dialog (contract 4.1)', () => {
     expect(
       screen.getByText(/Names, emails and phone numbers are masked in the file\./),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Approved scans only'))
+    fireEvent.click(screen.getByLabelText('Submitted scans only'))
     fireEvent.click(screen.getByLabelText('Image links (valid 1 hour)'))
     fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
 
@@ -54,7 +54,7 @@ describe('Export dialog (contract 4.1)', () => {
     expect(idempotencyKey).toEqual(expect.any(String))
     expect(body).toMatchObject({
       export_kind: 'scans',
-      filters: { bu_id: 'p04', review_status: 'approved' },
+      filters: { bu_id: 'p04', review_status: 'submitted' },
       options: { include_photo_links: true },
     })
   })

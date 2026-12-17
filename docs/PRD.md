@@ -2,6 +2,8 @@
 
 Oct 13, 2026 
 
+> **Changed in Dec 2026, not yet reworded below.** The approval, delegation and escalation steps are removed. A submitted scan counts at once, and a BU Admin or the Enterprise Admin corrects its values directly. This replaces FR-5.4 to FR-5.8, the rejection parts of FR-5.1 and FR-5.3, journey J07, screens BU-04 and MOB-07, the review parts of EA-03 and BU-03, the decision rows of the permissions matrix, and AT-08 to AT-11. The data model has 28 tables, not 31. Details: `docs/proposals/change-request-inventory-and-no-approval-dec-2026.md`. The product owner still has to confirm and reword these sections.
+
 ## **Purpose and precedence**
 
 This PRD defines what Pixorex V1 builds. It is derived from the frozen V3 logical data model (31 tables, 6 domains) and from the V1 scope decisions in the owner's 13 Oct 2026 addendum to the BRD.

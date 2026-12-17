@@ -16,6 +16,13 @@ export const addableDataTypes = ['text', 'number', 'date'] as const satisfies re
 /** Longest description a field can have (the database holds 500 characters). */
 export const MAX_DESCRIPTION = 500
 
+/** What the field scans are counted by may be (change request 14 Dec 2026). */
+export const keyDataTypes = ['text', 'number'] as const satisfies readonly DataType[]
+
+export function canBeKey(dataType: DataType): boolean {
+  return keyDataTypes.some((t) => t === dataType)
+}
+
 /** Default flag threshold for AI confidence (data model: flag_below_confidence 0.85). */
 export const DEFAULT_FLAG_BELOW = 0.85
 
@@ -43,6 +50,7 @@ export const fieldFormSchema = z
     data_type: z.enum(['text', 'number', 'date', 'dropdown', 'boolean']),
     options: z.array(z.string()),
     is_required: z.boolean(),
+    is_primary_key: z.boolean(),
     description: z
       .string()
       .trim()
@@ -54,6 +62,13 @@ export const fieldFormSchema = z
     if (v.data_type === 'dropdown' && choices.length < 2) {
       ctx.addIssue({ code: 'custom', path: ['options'], message: 'Add at least 2 choices.' })
     }
+    if (v.is_primary_key && !canBeKey(v.data_type)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['is_primary_key'],
+        message: 'Only a Text or Number field can be counted by.',
+      })
+    }
   })
 
 export type FieldFormValues = z.infer<typeof fieldFormSchema>
@@ -64,6 +79,7 @@ export function fieldToForm(field?: Field): FieldFormValues {
     data_type: field?.data_type ?? 'text',
     options: field?.options ?? ['', ''],
     is_required: field?.is_required ?? true,
+    is_primary_key: field?.is_primary_key ?? false,
     description: field?.description ?? '',
     flag_percent: Math.round((field?.flag_below_confidence ?? DEFAULT_FLAG_BELOW) * 100),
   }
@@ -76,7 +92,9 @@ export function formToField(v: FieldFormValues): FieldInput {
     label: v.label.trim(),
     data_type: v.data_type,
     ...(v.data_type === 'dropdown' ? { options: choices } : {}),
-    is_required: v.is_required,
+    // The field scans are counted by is always required (the API sets it too).
+    is_required: v.is_required || v.is_primary_key,
+    is_primary_key: v.is_primary_key,
     description: v.description.trim() || null,
     flag_below_confidence: v.flag_percent / 100,
   }

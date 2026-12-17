@@ -12,7 +12,6 @@ const tech = (over: Partial<Technician>): Technician => ({
   sign_in_locked_until: null,
   units: [],
   scans_this_month: 0,
-  active_batch_no: null,
   last_active_at: null,
   ...over,
 })

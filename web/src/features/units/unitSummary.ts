@@ -16,8 +16,6 @@ export function otherUnitsOfAdmin(units: BusinessUnit[], unit: BusinessUnit): st
 }
 
 export interface NeedsYou {
-  /** Scans not approved within 24 hours, across all units. */
-  escalated: number
   /** Units whose BU Admin seat is vacant. */
   withoutBuAdmin: number
 }
@@ -25,7 +23,6 @@ export interface NeedsYou {
 /** Totals for the EA "Needs you" panel. */
 export function needsYou(units: BusinessUnit[]): NeedsYou {
   return {
-    escalated: units.reduce((sum, u) => sum + (u.escalated_count ?? 0), 0),
     withoutBuAdmin: units.filter((u) => !u.bu_admin?.user_id).length,
   }
 }

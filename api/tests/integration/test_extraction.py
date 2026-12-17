@@ -1,16 +1,23 @@
-"""The worker's AI extraction (FR-4.4-4.9): from upload-complete to ready_to_review."""
+"""The worker's AI extraction (FR-4.4-4.9): from upload-complete to ready_to_review.
+Since 15 Dec 2026 every scan takes its unit's type and is read from the phone's OCR text with
+the tested prompt (ai_proxy.fill_schema); photos are never sent."""
 
 import asyncio
 from typing import Any, Literal
 
 import pytest
 
-from app.core import storage
 from app.repositories.scans import EXTRACTION_EVENT
 from app.services import ai_proxy
-from app.workers import outbox, runner
+from app.workers import extraction, outbox, runner
 from app.workers.settings import WorkerSettings
-from tests.integration.capture_setup import JPEG, SERIAL_DESCRIPTION, _confirmed, _key, _problem
+from tests.integration.capture_setup import (
+    LABEL_TEXT,
+    SERIAL_DESCRIPTION,
+    _confirmed,
+    _key,
+    _problem,
+)
 from tests.integration.conftest import Api
 from tests.integration.helpers import TARA
 
@@ -28,33 +35,31 @@ def _settings(database: dict[str, str], role: str = "all", **extra: Any) -> Work
 
 @pytest.fixture
 def ai(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Fake photo storage and a fake AI answer; records what the AI was asked."""
-    seen: dict[str, Any] = {"calls": 0}
+    """A fake AI answer; records what the AI was asked. A label text of BROKEN raises an error
+    the outbox does not know, while seen["broken"] is set."""
+    seen: dict[str, Any] = {"calls": 0, "broken": True}
 
-    async def get(config: Any, key: str) -> bytes:
-        return JPEG
-
-    async def extract(http: Any, config: Any, **kwargs: Any) -> ai_proxy.Extraction:
+    async def fill_schema(http: Any, config: Any, **kwargs: Any) -> ai_proxy.SchemaFill:
         seen["calls"] += 1
         seen["kwargs"] = kwargs
+        if seen["broken"] and kwargs["label_texts"] == ["BROKEN"]:
+            raise ValueError("not an error the outbox knows")
         outcome = seen.get("outcome")
         if isinstance(outcome, Exception):
             raise outcome
-        return ai_proxy.Extraction(
+        return ai_proxy.SchemaFill(
             fields=seen.get("fields")
             or {
                 "serial": {"value": "SN-77", "confidence": 0.42},
                 "voltage": {"value": None, "confidence": None},
             },
-            detected_label=seen.get("label", "Motor nameplate"),
-            suggested_type=seen.get("suggested", "Motor"),
-            type_confidence=0.91,
+            misc=seen.get("misc", []),
+            is_paint=seen.get("is_paint", True),
             tokens_in=1200,
             tokens_out=80,
         )
 
-    monkeypatch.setattr(storage, "get", get)
-    monkeypatch.setattr(ai_proxy, "extract", extract)
+    monkeypatch.setattr(ai_proxy, "fill_schema", fill_schema)
     return seen
 
 
@@ -105,17 +110,18 @@ async def test_an_upload_is_extracted_and_ready_to_review(
     await _run(pool, owner_sql, database)
     assert ai["calls"] >= 1
     asked = ai["kwargs"]
-    assert asked["type_name"] == "Motor" and [f["field_key"] for f in asked["fields"]] == [
+    assert [f["field_key"] for f in asked["fields"]] == [
         "serial",
         "voltage",
     ]
-    assert asked["photos"] == [(JPEG, "image/jpeg")]
+    assert asked["label_texts"] == [LABEL_TEXT]  # the phone's text; no photos are sent
+    assert "photos" not in asked
 
     scan = api.get(f"/scans/{sid}", TARA).json()
     assert scan["processing_status"] == "ready_to_review"
     assert scan["latest_attempt"]["status"] == "succeeded"
-    assert scan["latest_attempt"]["detected_label"] == "Motor nameplate"
-    assert scan["latest_attempt"]["suggested_type_id"] == unit["type"]
+    assert scan["latest_attempt"]["detected_label"] is None  # a paint label: nothing to say
+    assert scan["latest_attempt"]["suggested_type_id"] is None  # no type mismatch any more
     by_key = {f["field_key"]: f for f in scan["fields"]}
     assert (by_key["serial"]["ai_value"], by_key["serial"]["flag_reasons"]) == (
         "SN-77",
@@ -195,19 +201,7 @@ _NOTHING_READ = {
 }
 
 
-def _another_published_type(owner_sql: Any, unit: dict[str, str], name: str) -> str:
-    """A second type published in the same unit as the scan's type."""
-    return str(
-        owner_sql(
-            "INSERT INTO equipment_type (tenant_id, bu_id, process_id, name, created_via, status)"
-            " SELECT tenant_id, bu_id, process_id, %s, 'blank', 'published'"
-            " FROM equipment_type WHERE id = %s RETURNING id",
-            (name, unit["type"]),
-        )[0][0]
-    )
-
-
-async def test_a_label_of_another_published_type_asks_the_technician(
+async def test_nothing_read_fails_the_attempt(
     api: Api,
     owner_sql: Any,
     unit: dict[str, str],
@@ -216,45 +210,16 @@ async def test_a_label_of_another_published_type_asks_the_technician(
     database: dict[str, str],
     ai: dict[str, Any],
 ) -> None:
-    """GIVEN a scan chosen as Motor of a label that is another type published in the plant
-    WHEN the AI reads none of Motor's fields but says it is that type
-    THEN the scan is ready to review with that suggestion (the app's type mismatch question),
-    not failed."""
-    pump = _another_published_type(owner_sql, unit, "Pump Nameplate")
-    ai["fields"], ai["label"], ai["suggested"] = _NOTHING_READ, "Pump nameplate", "Pump Nameplate"
-    sid = _confirmed(api, unit)["scan_id"]
-    await _run(pool, owner_sql, database)
-
-    scan = api.get(f"/scans/{sid}", TARA).json()
-    assert scan["processing_status"] == "ready_to_review"
-    assert scan["latest_attempt"]["status"] == "succeeded"
-    assert scan["latest_attempt"]["suggested_type_id"] == pump
-    assert scan["latest_attempt"]["detected_label"] == "Pump nameplate"
-    assert all(f["ai_value"] is None for f in scan["fields"])
-
-
-@pytest.mark.parametrize("suggested", [None, "Motor", "Boiler"])  # none, the same, not in the unit
-async def test_nothing_read_and_no_other_type_still_fails(
-    api: Api,
-    owner_sql: Any,
-    unit: dict[str, str],
-    uploads: dict[str, bytes],
-    pool: Any,
-    database: dict[str, str],
-    ai: dict[str, Any],
-    suggested: str | None,
-) -> None:
-    """GIVEN a photo the AI reads nothing from WHEN it names no other published type
-    THEN the attempt fails, so the technician gets Retry or Retake (a blank or useless photo)."""
-    _another_published_type(owner_sql, unit, "Pump Nameplate")
-    ai["fields"], ai["suggested"] = _NOTHING_READ, suggested
+    """GIVEN a label the AI reads nothing from THEN the attempt fails, so the technician gets
+    Retry or Retake (a blank or useless photo)."""
+    ai["fields"] = _NOTHING_READ
     sid = _confirmed(api, unit)["scan_id"]
     await _run(pool, owner_sql, database)
     scan = api.get(f"/scans/{sid}", TARA).json()
     assert (scan["processing_status"], scan["latest_attempt"]["status"]) == ("failed", "failed")
 
 
-async def test_the_suggested_type_matches_whatever_the_case_and_spaces(
+async def test_without_the_phones_text_the_attempt_fails_without_an_ai_call(
     api: Api,
     owner_sql: Any,
     unit: dict[str, str],
@@ -263,13 +228,76 @@ async def test_the_suggested_type_matches_whatever_the_case_and_spaces(
     database: dict[str, str],
     ai: dict[str, Any],
 ) -> None:
-    """GIVEN a published type "Pump Nameplate" WHEN the AI writes " pump  nameplate"
-    THEN it is still that type."""
-    pump = _another_published_type(owner_sql, unit, "Pump Nameplate")
-    ai["suggested"] = " pump  nameplate"
+    """GIVEN a scan confirmed without OCR text (ML Kit read nothing) WHEN the worker runs
+    THEN no AI call is made (photos are never sent) and the scan can be retried or retaken."""
+    await _run(pool, owner_sql, database)  # extract what other tests left waiting
+    calls = ai["calls"]
+    sid = _confirmed(api, unit, text=None)["scan_id"]
+    await _run(pool, owner_sql, database)
+    assert ai["calls"] == calls
+    scan = api.get(f"/scans/{sid}", TARA).json()
+    assert (scan["processing_status"], scan["latest_attempt"]["status"]) == ("failed", "failed")
+
+
+async def test_a_label_that_is_not_paint_says_so(
+    api: Api,
+    owner_sql: Any,
+    unit: dict[str, str],
+    uploads: dict[str, bytes],
+    pool: Any,
+    database: dict[str, str],
+    ai: dict[str, Any],
+) -> None:
+    """GIVEN the AI says the label is not a paint or coating THEN the values are kept and the
+    attempt's detected label tells the technician to check it."""
+    ai["is_paint"] = False
     sid = _confirmed(api, unit)["scan_id"]
     await _run(pool, owner_sql, database)
-    assert api.get(f"/scans/{sid}", TARA).json()["latest_attempt"]["suggested_type_id"] == pump
+    scan = api.get(f"/scans/{sid}", TARA).json()
+    assert scan["processing_status"] == "ready_to_review"
+    assert scan["latest_attempt"]["detected_label"] == "Not a paint or coating label"
+
+
+async def test_label_details_no_field_holds_go_to_other_label_details(
+    api: Api,
+    owner_sql: Any,
+    unit: dict[str, str],
+    uploads: dict[str, bytes],
+    pool: Any,
+    database: dict[str, str],
+    ai: dict[str, Any],
+) -> None:
+    """GIVEN a type with an Other label details field WHEN the AI lists product data no field
+    holds THEN it is saved there as "caption: value; ..." without a confidence."""
+    tv = unit["tv"]
+    when, by = owner_sql(
+        "SELECT published_at, published_by FROM equipment_type_version WHERE id = %s", (tv,)
+    )[0]
+    owner_sql(
+        "UPDATE equipment_type_version SET published_at = NULL, published_by = NULL WHERE id = %s",
+        (tv,),
+    )
+    owner_sql(
+        "INSERT INTO field_definition (tenant_id, type_version_id, field_key, label, data_type,"
+        " is_required, sort_order) SELECT tenant_id, id, 'misc', %s, 'text', false, 3"
+        " FROM equipment_type_version WHERE id = %s",
+        (extraction.MISC_LABEL, tv),
+    )
+    owner_sql(
+        "UPDATE equipment_type_version SET published_at = %s, published_by = %s WHERE id = %s",
+        (when, by, tv),
+    )
+    ai["misc"] = [
+        {"caption": "Warranty", "value": "4 years"},
+        {"caption": "Shade", "value": "Ivory"},
+    ]
+    sid = _confirmed(api, unit)["scan_id"]
+    await _run(pool, owner_sql, database)
+    shown = {f["field_key"]: f for f in api.get(f"/scans/{sid}", TARA).json()["fields"]}
+    assert (shown["misc"]["ai_value"], shown["misc"]["confidence"]) == (
+        "Warranty: 4 years; Shade: Ivory",
+        None,
+    )
 
 
 async def test_a_failed_extraction_allows_retries_then_a_retake(
@@ -331,11 +359,6 @@ def _event(owner_sql: Any, scan_id: str) -> tuple[str, int, bool]:
     )[0]
 
 
-async def _always_unexpected(config: Any, key: str) -> bytes:
-    """Photo storage failing with an error that is not on the outbox's retry list."""
-    raise ValueError("not an error the outbox knows")
-
-
 async def test_an_unexpected_error_does_not_hold_up_the_scan_behind_it(
     api: Api,
     owner_sql: Any,
@@ -350,24 +373,15 @@ async def test_an_unexpected_error_does_not_hold_up_the_scan_behind_it(
     WHEN the worker runs THEN the second is ready to review and the first waits for a retry
     with one try counted; WHEN the error clears THEN the retry extracts the first."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
-    broken, fine = (_confirmed(api, unit)["scan_id"] for _ in range(2))
-
-    async def get(config: Any, key: str) -> bytes:
-        if broken in key:  # the object key holds the scan id
-            return await _always_unexpected(config, key)
-        return JPEG
-
-    monkeypatch.setattr(storage, "get", get)
+    broken = _confirmed(api, unit, text="BROKEN")["scan_id"]
+    fine = _confirmed(api, unit)["scan_id"]
     await _run(pool, owner_sql, database)
     status = "SELECT processing_status FROM scan WHERE id = %s"
     assert owner_sql(status, (fine,)) == [("ready_to_review",)]
     assert owner_sql(status, (broken,)) == [("extracting",)]
     assert _event(owner_sql, broken) == ("pending", 1, True)
 
-    async def healthy(config: Any, key: str) -> bytes:
-        return JPEG
-
-    monkeypatch.setattr(storage, "get", healthy)
+    ai["broken"] = False  # the error clears
     await _run(pool, owner_sql, database)
     assert owner_sql(status, (broken,)) == [("ready_to_review",)]
 
@@ -386,8 +400,7 @@ async def test_an_error_that_keeps_happening_fails_the_attempt(
     has tried as often as the outbox allows THEN the event, the attempt and the scan are failed,
     so the technician can retry instead of waiting on an extracting scan."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
-    sid = _confirmed(api, unit)["scan_id"]
-    monkeypatch.setattr(storage, "get", _always_unexpected)
+    sid = _confirmed(api, unit, text="BROKEN")["scan_id"]
     for _ in range(outbox.MAX_ATTEMPTS):
         await _run(pool, owner_sql, database)
     assert _event(owner_sql, sid)[:2] == ("failed", outbox.MAX_ATTEMPTS)
@@ -410,12 +423,11 @@ async def test_a_failing_clean_up_does_not_keep_the_event_alive(
     """GIVEN an extraction that always errors and a clean-up that errors as well WHEN the outbox
     gives up on the event THEN the event is failed for good and the worker carries on."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
-    sid = _confirmed(api, unit)["scan_id"]
+    sid = _confirmed(api, unit, text="BROKEN")["scan_id"]
 
     async def broken_clean_up(conn: Any, event: Any) -> None:
         raise RuntimeError("the clean-up failed too")
 
-    monkeypatch.setattr(storage, "get", _always_unexpected)
     monkeypatch.setitem(outbox.ON_GIVE_UP, EXTRACTION_EVENT, broken_clean_up)
     for _ in range(outbox.MAX_ATTEMPTS):
         await _run(pool, owner_sql, database)
@@ -478,7 +490,7 @@ class Gate:
         self.started, self.release = asyncio.Event(), asyncio.Event()
         self.calls = self.open = self.most_open = 0
 
-    async def extract(self, http: Any, config: Any, **kwargs: Any) -> ai_proxy.Extraction:
+    async def fill(self, http: Any, config: Any, **kwargs: Any) -> ai_proxy.SchemaFill:
         self.calls += 1
         held = self.hold == "all" or (self.hold == "first" and self.calls == 1)
         self.open += 1
@@ -512,8 +524,8 @@ async def test_a_discard_does_not_wait_for_an_ai_call_in_progress(
     answers at once, and when the call ends it saves no values."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
     sid = _confirmed(api, unit)["scan_id"]
-    gate = Gate(ai_proxy.extract, hold="all")
-    monkeypatch.setattr(ai_proxy, "extract", gate.extract)
+    gate = Gate(ai_proxy.fill_schema, hold="all")
+    monkeypatch.setattr(ai_proxy, "fill_schema", gate.fill)
     worker = asyncio.create_task(_run(pool, owner_sql, database))
     try:
         await asyncio.wait_for(gate.started.wait(), 5)
@@ -541,8 +553,8 @@ async def test_a_repeated_upload_complete_is_answered_while_the_ai_call_runs(
     202 at once, not a wait followed by a 409."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
     sid = _confirmed(api, unit)["scan_id"]
-    gate = Gate(ai_proxy.extract, hold="all")
-    monkeypatch.setattr(ai_proxy, "extract", gate.extract)
+    gate = Gate(ai_proxy.fill_schema, hold="all")
+    monkeypatch.setattr(ai_proxy, "fill_schema", gate.fill)
     worker = asyncio.create_task(_run(pool, owner_sql, database))
     try:
         await asyncio.wait_for(gate.started.wait(), 5)
@@ -574,17 +586,17 @@ async def test_an_event_whose_worker_died_is_taken_again_when_its_lease_ends(
     the next worker extracts the scan."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
     sid = _confirmed(api, unit)["scan_id"]
-    healthy = ai_proxy.extract
+    healthy = ai_proxy.fill_schema
 
-    async def dies(http: Any, config: Any, **kwargs: Any) -> ai_proxy.Extraction:
+    async def dies(http: Any, config: Any, **kwargs: Any) -> ai_proxy.SchemaFill:
         raise _Crash
 
-    monkeypatch.setattr(ai_proxy, "extract", dies)
+    monkeypatch.setattr(ai_proxy, "fill_schema", dies)
     with pytest.raises(_Crash):
         await _run(pool, owner_sql, database)
     assert _event(owner_sql, sid) == ("pending", 0, True)  # leased: due later, no try counted
 
-    monkeypatch.setattr(ai_proxy, "extract", healthy)
+    monkeypatch.setattr(ai_proxy, "fill_schema", healthy)
     other = _settings(database, "extraction")
     assert await outbox.run_due(pool, other, send=_no_mail, limit=1000) == 0
     assert owner_sql(_STATUS, (sid,)) == [("extracting",)]
@@ -607,8 +619,8 @@ async def test_when_a_lease_runs_out_only_the_first_result_is_saved(
     meanwhile WHEN the first call ends THEN its result is not saved a second time."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
     sid = _confirmed(api, unit)["scan_id"]
-    gate = Gate(ai_proxy.extract, hold="first")
-    monkeypatch.setattr(ai_proxy, "extract", gate.extract)
+    gate = Gate(ai_proxy.fill_schema, hold="first")
+    monkeypatch.setattr(ai_proxy, "fill_schema", gate.fill)
     first = asyncio.create_task(_run(pool, owner_sql, database))
     try:
         await asyncio.wait_for(gate.started.wait(), 5)
@@ -660,8 +672,8 @@ async def test_the_extraction_container_makes_several_ai_calls_at_once(
     3 AI calls are open at once, and every scan is extracted once."""
     await _run(pool, owner_sql, database)  # extract what other tests left waiting
     sids = [_confirmed(api, unit)["scan_id"] for _ in range(10)]
-    gate = Gate(ai_proxy.extract, hold="none", delay=0.05)
-    monkeypatch.setattr(ai_proxy, "extract", gate.extract)
+    gate = Gate(ai_proxy.fill_schema, hold="none", delay=0.05)
+    monkeypatch.setattr(ai_proxy, "fill_schema", gate.fill)
     settings = _settings(database, "extraction", extraction_concurrency=3, worker_tick_s=0.05)
     stop = asyncio.Event()
     loops = asyncio.create_task(runner.run_claim_loops(pool, settings, stop))

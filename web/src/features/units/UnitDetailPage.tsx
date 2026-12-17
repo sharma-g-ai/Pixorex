@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useBuAdmins } from '../../api/buAdmins'
 import { useBusinessUnits, type BusinessUnit } from '../../api/businessUnits'
-import { useEscalations } from '../../api/escalations'
 import { useInvites } from '../../api/invites'
 import { Alert } from '../../components/Alert'
 import { Badge } from '../../components/Badge'
@@ -19,13 +18,11 @@ import { InviteBuAdminDialog } from '../buAdmins/InviteBuAdminDialog'
 import { RemoveBuAdminDialog } from '../buAdmins/RemoveBuAdminDialog'
 import { editOptions, inviteOptions, removeOptions } from '../buAdmins/unitOptions'
 import { useInviteActions, type Notice } from '../invites/useInviteActions'
-import { waitingStatus } from '../review/reviewRules'
 import { dateTime, waitedFor } from '../../lib/time'
 import { technicianCount } from './unitSummary'
 import { latestAdminInvite } from './vacantUnits'
-import { formatScanId } from '../../lib/scanId'
 
-/** One unit seen by the EA: its BU Admin, numbers, escalations and activity (canvas EA 25–28, 67). */
+/** One unit seen by the EA: its BU Admin, numbers and activity (canvas EA 25–28, 67). */
 export function UnitDetailPage() {
   const { buId = '' } = useParams()
   const units = useBusinessUnits()
@@ -38,7 +35,6 @@ export function UnitDetailPage() {
 
 function UnitDetail({ unit, units }: { unit: BusinessUnit; units: BusinessUnit[] }) {
   const q = `?unit=${unit.bu_id}`
-  const escalated = unit.escalated_count ?? 0
   const [notice, setNotice] = useState<Notice | null>(null)
   const links: { to: string; title: string; text: string; icon: IconName }[] = [
     { to: `/scans${q}`, title: 'Scans', text: 'All scans from this unit', icon: 'table' },
@@ -71,13 +67,6 @@ function UnitDetail({ unit, units }: { unit: BusinessUnit; units: BusinessUnit[]
               value={unit.technician_count ?? 0}
               label={unit.technician_count === 1 ? 'technician' : 'technicians'}
             />
-            <StatTile value={unit.waiting_count ?? 0} label="waiting review" to={`/scans${q}`} />
-            <StatTile
-              value={escalated}
-              label="over 24 h · escalated to you"
-              to={escalated ? `/escalations${q}` : undefined}
-              tone={escalated ? 'warning' : 'default'}
-            />
             <StatTile
               value={unit.scans_this_month ?? 0}
               label="scans this month"
@@ -85,34 +74,29 @@ function UnitDetail({ unit, units }: { unit: BusinessUnit; units: BusinessUnit[]
             />
           </div>
         </div>
-        <div className="grid items-start gap-4 lg:grid-cols-3">
-          <div className="min-w-0 lg:col-span-2">
-            <EscalatedCard unit={unit} count={escalated} />
-          </div>
-          <Card title="Manage this unit" className="min-w-0">
-            <ul className="flex flex-col">
-              {links.map((link) => (
-                <li key={link.title} className="border-t border-line-soft">
-                  <Link
-                    to={link.to}
-                    className="flex items-center gap-3 py-2.75 hover:text-brand-navy"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-[9px] bg-brand-navy-soft text-brand-navy">
-                      <Icon name={link.icon} size={15} aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 grow">
-                      <span className="block text-body font-semibold">{link.title}</span>
-                      <span className="text-small text-ink-subtle">{link.text}</span>
-                    </span>
-                    <span aria-hidden="true" className="font-bold text-brand-navy">
-                      →
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
+        <Card title="Manage this unit" className="min-w-0">
+          <ul className="flex flex-col">
+            {links.map((link) => (
+              <li key={link.title} className="border-t border-line-soft">
+                <Link
+                  to={link.to}
+                  className="flex items-center gap-3 py-2.75 hover:text-brand-navy"
+                >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-[9px] bg-brand-navy-soft text-brand-navy">
+                    <Icon name={link.icon} size={15} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 grow">
+                    <span className="block text-body font-semibold">{link.title}</span>
+                    <span className="text-small text-ink-subtle">{link.text}</span>
+                  </span>
+                  <span aria-hidden="true" className="font-bold text-brand-navy">
+                    →
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
         <RecentActivityCard
           buId={unit.bu_id}
           title="Recent activity"
@@ -244,59 +228,6 @@ function AdminCard({ unit, units, onDone }: AdminCardProps) {
           onClose={() => setOpen(null)}
           onRemoved={done}
         />
-      )}
-    </Card>
-  )
-}
-
-function EscalatedCard({ unit, count: unitCount }: { unit: BusinessUnit; count: number }) {
-  const escalations = useEscalations(unit.bu_id)
-  const first = escalations.items.slice(0, 3)
-  const count = Math.max(unitCount, escalations.items.length)
-  return (
-    <Card
-      title="Escalated to you"
-      action={
-        <Badge
-          tone={count ? 'warning' : 'neutral'}
-        >{`${count} ${count === 1 ? 'scan' : 'scans'}`}</Badge>
-      }
-    >
-      {escalations.isPending ? (
-        // Not "Nothing escalated" while the list is on its way: the badge may already say 12.
-        <p className="text-body text-ink-muted">Loading…</p>
-      ) : first.length === 0 ? (
-        <p className="text-body text-ink-muted">
-          Nothing escalated — every scan here was decided within 24 hours.
-        </p>
-      ) : (
-        <>
-          <ul className="flex flex-col">
-            {first.map((e) => {
-              const status = waitingStatus(e.escalated_at)
-              return (
-                <li
-                  key={e.escalation_id}
-                  className="flex items-center gap-3 border-t border-line-soft py-2.5"
-                >
-                  <Link to={`/escalations/${e.scan_id}`} className="min-w-0 grow hover:underline">
-                    <span className="block truncate font-semibold">{e.equipment_type_name}</span>
-                    <span className="font-mono text-meta text-ink-subtle">
-                      {formatScanId(e.record_no)}
-                    </span>
-                  </Link>
-                  <span className="text-small text-ink-muted">{e.captured_by_name}</span>
-                  <Badge tone={status.tone}>{status.label}</Badge>
-                </li>
-              )
-            })}
-          </ul>
-          <div className="mt-3 flex justify-end">
-            <Link to={`/escalations?unit=${unit.bu_id}`} className={buttonClasses('primary')}>
-              Open all {count} escalated scans
-            </Link>
-          </div>
-        </>
       )}
     </Card>
   )

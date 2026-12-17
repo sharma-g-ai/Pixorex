@@ -303,6 +303,58 @@ def test_null_for_a_required_setting_is_a_400_not_a_crash(api: Api) -> None:
         )
 
 
+def test_count_field_rules(api: Api) -> None:
+    """GIVEN a draft type WHEN a field is made the one scans are counted by (change request
+    14 Dec 2026) THEN it is required, text or number only, one per type, and copies keep it."""
+    type_id = _create(api).json()["type_id"]
+    fields_url = f"/equipment-types/{type_id}/fields"
+
+    batch = api.post(
+        fields_url,
+        BO,
+        headers=_key(),
+        json={
+            "label": "Batch No",
+            "data_type": "text",
+            "is_required": False,
+            "is_primary_key": True,
+        },
+    )
+    assert batch.status_code == 201, batch.text
+    assert (batch.json()["is_primary_key"], batch.json()["is_required"]) == (True, True)
+
+    when = {"label": "Made on", "data_type": "date", "is_required": True, "is_primary_key": True}
+    _problem(api.post(fields_url, BO, headers=_key(), json=when), 400, "validation")
+
+    batch_url = f"{fields_url}/{batch.json()['field_id']}"
+    _problem(api.call("PATCH", batch_url, BO, json={"is_required": False}), 400, "validation")
+    _problem(api.call("PATCH", batch_url, BO, json={"data_type": "date"}), 400, "validation")
+
+    # Choosing another field moves the key there.
+    lot = api.post(
+        fields_url,
+        BO,
+        headers=_key(),
+        json={"label": "Lot", "data_type": "number", "is_required": False},
+    ).json()
+    assert lot["is_primary_key"] is False
+    moved = api.call("PATCH", f"{fields_url}/{lot['field_id']}", BO, json={"is_primary_key": True})
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["is_primary_key"], moved.json()["is_required"]) == (True, True)
+    keys = {
+        f["label"]: f["is_primary_key"]
+        for f in api.get(f"/equipment-types/{type_id}", BO).json()["fields"]
+    }
+    assert keys == {"Batch No": False, "Lot": True}
+
+    # Once it isn't the key, the old field may stop being required.
+    relaxed = api.call("PATCH", batch_url, BO, json={"is_required": False})
+    assert relaxed.status_code == 200, relaxed.text
+
+    copy = _create(api, created_via="copy", copied_from_type_id=type_id).json()
+    assert {f["label"]: f["is_primary_key"] for f in copy["fields"]} == keys
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"label" * 10
 
 

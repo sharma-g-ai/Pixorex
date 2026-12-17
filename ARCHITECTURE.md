@@ -12,7 +12,7 @@
 
 ## 1. What V1 is
 
-A field technician photographs an equipment nameplate (1–4 photos), the AI Inference Proxy extracts the fields, the technician verifies each field and submits a revision, and a **different** person approves or rejects that exact revision. All of this happens inside a tenant → business unit → location structure that admins configure and publish first. The approved scan, its exact revision and its effective decision are the reviewed record. There is no Client Portal in V1.
+A field technician photographs an equipment nameplate (1–4 photos), the AI Inference Proxy extracts the fields, and the technician verifies each field and submits a revision. A submitted scan counts at once: there is no approval step (change request, Dec 2026). A BU Admin or the Enterprise Admin can correct its values, which adds a new revision. All of this happens inside a tenant → business unit → location structure that admins configure and publish first. The submitted scan and its latest revision are the record. There is no Client Portal in V1.
 
 ---
 
@@ -20,12 +20,12 @@ A field technician photographs an equipment nameplate (1–4 photos), the AI Inf
 
 | Component | Technology | Notes |
 |---|---|---|
-| Mobile app | Flutter (iOS 16+, Android 10+), `mobile/` | Technician only: sign-in, unit switch, capture, offline queue (AES-256, hardware-backed key), My Scans, delegated review. Root/jailbreak detection, certificate pinning |
+| Mobile app | Flutter (iOS 16+, Android 10+), `mobile/` | Technician only: sign-in, unit switch, capture, offline queue (AES-256, hardware-backed key), My Scans. Root/jailbreak detection, certificate pinning |
 | Web dashboard | React + TypeScript (Vite), `web/` | Enterprise Admin and BU Admin surfaces (EA-01–04, BU-01–05). No portal route |
 | Backend API | Python 3.12 + FastAPI, `api/` | `/api/v1`, 76 endpoints in 4 slices. No sign-in endpoints |
-| Workers | Same codebase, separate process | Outbox worker, extraction runner, scheduled jobs (escalation, batch alerts, retention, export builds) |
+| Workers | Same codebase, separate process | Outbox worker, extraction runner, scheduled jobs (invite expiry, retention, export builds) |
 | Identity | Keycloak 24.x, `keycloak/` | One-time-code sign-in, lockout, sessions; realm config as code |
-| Database | PostgreSQL 18 | 31 tables in 6 domains (frozen V3 model); RLS on every tenant-owned table |
+| Database | PostgreSQL 18 | 28 tables in 6 domains (frozen V3 model, changed by change request); RLS on every tenant-owned table |
 | Object storage | MinIO (private) | Photos at `/{tenant}/{bu}/{scan}/{photo_no}`, export files; versioning on |
 | Secrets | HashiCorp Vault | Loaded at container start; AppRole in deployed environments, dev mode locally |
 | AI | AI Inference Proxy → OpenAI (US endpoints, Zero Data Retention: **OPEN P-14**) | Internal only; apps never call it |
@@ -63,14 +63,13 @@ Delivery model (unchanged): SaaS-first, customer-hosted as a paid option. V1 bui
 
 ## 4. Identity, tenancy and access
 
-### 4.1 Roles (PRD, 3 roles + 1 capability)
+### 4.1 Roles (3 roles)
 
 | Role (`user_unit_role.role`) | Scope | Surface |
 |---|---|---|
 | `enterprise_admin` | Whole tenant (`bu_id` null) | Web |
 | `bu_admin` | One unit; one active BU Admin per unit | Web |
 | `field_technician` | One or more units | Mobile |
-| Delegated reviewer | Technician with `is_trusted_reviewer` and an open `review_assignment` | Mobile (MOB-07) |
 
 One person = one `app_user`; each unit they work in = one `user_unit_role` row. Removing someone from a unit sets `removed_at` and keeps their account and other units.
 
@@ -112,7 +111,9 @@ No endpoint or invite covers the first tenant and EA. Proposal: an operator-only
 
 ---
 
-## 5. Data model (frozen V3, 31 tables)
+## 5. Data model (frozen V3, 28 tables)
+
+31 in the V3 document, plus `idempotency_key` (migration 0003), minus the four approval tables dropped by migration 0013 (`docs/proposals/change-request-inventory-and-no-approval-dec-2026.md`).
 
 | Domain | Tables | Sprint |
 |---|---|---|
@@ -120,10 +121,10 @@ No endpoint or invite covers the first tenant and EA. Proposal: an operator-only
 | 2 Locations (3) | location_hierarchy_version, location_level_rule, location_node | S2 (version row, created with each unit) · S3 |
 | 3 Equipment types & contracts (5) | equipment_type, equipment_type_version, field_definition, prompt_version, extraction_contract | S3 |
 | 4 Scans, photos, extraction (4) | scan, scan_photo, extraction_attempt, ai_field_value | S3 |
-| 5 Review, delegation, escalation (6) | revision, revision_field, review_decision, review_batch, review_assignment, escalation | S4 |
+| 5 Submitted values (2) | revision, revision_field | S4 |
 | 6 Audit, notifications, exports, quota, retention (6) | audit_log, notification, export_job, quota_usage, retention_config, outbox_event | S2 (audit_log, outbox_event) · S4–S5 |
 
-Invariants (from the PRD): `tenant_id`, `created_at`, `updated_at` on every tenant-owned table; composite tenant FKs; insert-only `ai_field_value`, `revision`, `audit_log`; `audit_log` partitioned by month; triggers freeze published locations and fields and block self-decision; the uniqueness rules listed in the PRD. Version tables hold version 1 only in V1.
+Invariants (from the PRD): `tenant_id`, `created_at`, `updated_at` on every tenant-owned table; composite tenant FKs; insert-only `ai_field_value`, `revision`, `audit_log`; `audit_log` partitioned by month; triggers freeze published locations and fields; the uniqueness rules listed in the PRD. Version tables hold version 1 only in V1.
 
 **OPEN P-10:** `business_unit.bu_admin_user_id` vs the `bu_admin` row in `user_unit_role`. Proposed: `user_unit_role` is authoritative; the column is written in the same transaction and a deferred constraint trigger checks they agree.
 
@@ -134,11 +135,11 @@ Invariants (from the PRD): `tenant_id`, `created_at`, `updated_at` on every tena
 | Column | Values |
 |---|---|
 | `processing_status` | queued_on_phone (phone only) → uploading → extracting → ready_to_review / failed → retake_required |
-| `review_status` | draft → waiting_for_approval → approved / rejected; closed (replaced by retake); discarded |
+| `review_status` | empty until submitted → submitted; closed (replaced by retake); discarded |
 
-The contracts' *Status moves the API allows* table is the transition matrix (resolves P-7). Any other move → 409 invalid-state. My Scans tabs: Needs action (ready_to_review, rejected, failed, retake_required), In progress (queued_on_phone, uploading, extracting, waiting_for_approval), Approved.
+The contracts' *Status moves the API allows* table is the transition matrix (resolves P-7). Any other move → 409 invalid-state. My Scans tabs: Needs action (ready_to_review, failed, retake_required), In progress (queued_on_phone, uploading, extracting), Submitted.
 
-Key rules: `client_capture_id` makes uploads idempotent; at most **3 extraction attempts** per scan across retries and re-extracts, then retake only; Submit Anyway lists empty required fields and can never be approved; first valid decision wins (409 for the loser); overrides append linked decision rows; 24-hour escalation to the EA. Effective-decision rule across revisions and overrides: **OPEN P-11** (needed before S4).
+Key rules: `client_capture_id` makes uploads idempotent; at most **3 extraction attempts** per scan, then retake only; Submit Anyway lists empty required fields, but never gets past the field scans are counted by (`is_primary_key`); an admin edit inserts a new revision (`admin_edit`) with an audit row. A scan's current values are its highest revision (closes P-11).
 
 ---
 
@@ -150,7 +151,7 @@ Internal service (module + worker). Runs the scan's pinned `extraction_contract`
 
 ## 8. Outbox and jobs
 
-`outbox_event` rows are written in the business transaction; the worker claims them (`FOR UPDATE SKIP LOCKED`), executes with retry and exponential backoff, and records the outcome with the event's correlation id (at-least-once, consumers idempotent — AT-15). Scheduled jobs: 24-hour escalation, batch no-progress alerts (1 day / 1 week), daily retention enforcement, async export builds.
+`outbox_event` rows are written in the business transaction; the worker claims them (`FOR UPDATE SKIP LOCKED`), executes with retry and exponential backoff, and records the outcome with the event's correlation id (at-least-once, consumers idempotent — AT-15). Scheduled jobs: invite expiry, daily retention enforcement, async export builds.
 
 ---
 
@@ -214,7 +215,7 @@ CODEOWNERS: `api/app/auth/`, `api/migrations/`, `keycloak/`, `.github/workflows/
 | SPEC-PX-05 | Locations | FR-2 | 2.1–2.9 | S3 |
 | SPEC-PX-06 | Equipment types & contracts | FR-3 | 2.10–2.19 | S3 |
 | SPEC-PX-07 | Audit, outbox & notifications | FR-6.1–6.3 | 3.19–3.22 | S2 (foundation) · S4 |
-| SPEC-PX-08 | Review, delegation & escalation | FR-5 | 3.1–3.18 | S4 |
+| SPEC-PX-08 | Submit, admin edit & scan history | FR-5 (changed Dec 2026) | 3.1–3.5, 3.18, 3.28 | S4 |
 | SPEC-PX-09 | Data security | NFR | — | S2–S5 |
 | SPEC-PX-10 | DevSecOps & resilience | EP-10/11 | 4.3–4.4 | S2 · S6 |
 | SPEC-PX-11 | Exports, quota & retention | FR-6.4–6.6 | 3.23–3.27, 4.1–4.2 | S4–S5 |

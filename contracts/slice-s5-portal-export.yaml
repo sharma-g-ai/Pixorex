@@ -144,6 +144,7 @@ components:
           $ref: ./common.yaml#/components/schemas/Uuid
         review_status:
           type: string
+          description: scans only. not_submitted, submitted, closed or discarded.
         equipment_type_id:
           $ref: ./common.yaml#/components/schemas/Uuid
         from:
@@ -162,14 +163,12 @@ components:
           type: array
           description: 'Scans exports only (audit exports ignore it). Always included: record_no, unit,
             location, equipment type, captured by, captured at, review status. field_values adds one column
-            per field (value sent for approval); ai_vs_technician adds the AI value and confidence next to
-            each; review_decision adds decision, reject category, decided by and decided at.'
+            per field (its current value); ai_vs_technician adds the AI value and confidence next to each.'
           items:
             type: string
             enum:
             - field_values
             - ai_vs_technician
-            - review_decision
         include_photo_links:
           type: boolean
     ExportJob:

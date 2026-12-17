@@ -14,15 +14,12 @@ class ScanStatusLook {
   static const _grey = (Color(0xFFEEF1F4), Color(0xFF5B6672));
   static const _red = (Color(0xFFFDECEA), Color(0xFFC0392B));
 
-  factory ScanStatusLook.of(String processingStatus, String reviewStatus) => switch (reviewStatus) {
-        'approved' => const ScanStatusLook('Approved', Color(0xFFE4F5E5), Color(0xFF2C7A30)),
-        'waiting_for_approval' => ScanStatusLook('Submitted', _grey.$1, _blue.$2),
-        'rejected' => ScanStatusLook('Rejected', _red.$1, _red.$2, needsAction: true),
+  factory ScanStatusLook.of(String processingStatus, String? reviewStatus) => switch (reviewStatus) {
+        'submitted' => const ScanStatusLook('Submitted', Color(0xFFE4F5E5), Color(0xFF2C7A30)),
         'closed' => ScanStatusLook('Closed', _grey.$1, _grey.$2),
         'discarded' => ScanStatusLook('Discarded', _grey.$1, _grey.$2),
         _ => switch (processingStatus) {
-            // The technician's own step (13 Nov review): "Ready to Review" read like it was
-            // waiting for the reviewer, which is "Submitted". The status value is unchanged.
+            // No review status yet, so it is still the technician's step.
             'ready_to_review' =>
               const ScanStatusLook('Check & submit', Color(0xFFFCEFD9), Color(0xFFB4540A), needsAction: true),
             'failed' => ScanStatusLook('Extraction failed', _red.$1, _red.$2, needsAction: true),

@@ -1,11 +1,10 @@
 # ruff: noqa: S101, S311, E501
-"""Demo data for trying delegation: other technicians and scans waiting in the review queue.
-Local database only.
+"""Demo data for the admins' Scans page: technicians and scans they have submitted. Local
+database only. (The file keeps its old name: keycloak/scripts/kc-seed-technicians.ps1 names it.)
 
 Adds technicians to one unit (Tara, Rohan, Meera, Priya, Karan and Sana Demo; --only picks some, --no-scans adds just them) and, on every run, 9 scans
-that they submitted and nobody has reviewed yet ("waiting for approval"). The scans are
-different ages (30 minutes up to 15 days) so the queue shows the oldest first, and some
-are over 1 day and over 1 week old. A BU Admin can open them, decide them, or delegate them.
+that they submitted, of different ages (30 minutes up to 15 days) so the date filters have
+something to find. A BU Admin can open them and edit their values.
 
 The technicians exist only in the database after this script. Run
 keycloak/scripts/kc-seed-technicians.ps1 to give them logins.
@@ -38,7 +37,7 @@ TECHNICIANS = [
     (uuid.UUID("7e1d2c3b-0000-4000-8000-000000000035"), "Sana Demo", "sana.demo@demo.local"),
 ]
 # Hours since the technician submitted each scan.
-PLAN = [0.5, 3, 9, 20, 30, 50, 6 * 24, 8 * 24, 15 * 24]  # 30 h: over 1 day; 8 days: over 1 week
+PLAN = [0.5, 3, 9, 20, 30, 50, 6 * 24, 8 * 24, 15 * 24]
 SAMPLES = {
     "manufacturer": ["U.S. Electrical Motors", "Baldor-Reliance", "Siemens", "ABB"],
     "model": ["PX-7700-T", "ECP8442T", "1LE1001-1CB2", "M3BP 160"],
@@ -179,7 +178,7 @@ def main() -> None:
                 "INSERT INTO scan (id, tenant_id, bu_id, process_id, record_no, client_capture_id,"
                 " technician_id, equipment_type_id, contract_id, location_node_id,"
                 " location_path_snapshot, processing_status, review_status, captured_at)"
-                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ready_to_review','waiting_for_approval',%s)",
+                " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ready_to_review','submitted',%s)",
                 (
                     scan_id,
                     tenant,
@@ -241,15 +240,15 @@ def main() -> None:
                 )
             added.append((record_no, type_name, tech_name, hours))
 
-        waiting = one(
-            "SELECT count(*) FROM scan WHERE bu_id = %s AND review_status = 'waiting_for_approval'",
+        submitted_total = one(
+            "SELECT count(*) FROM scan WHERE bu_id = %s AND review_status = 'submitted'",
             (bu,),
         )[0]
 
     for record_no, type_name, tech_name, hours in added:
         age = f"{hours / 24:.0f} days" if hours >= 48 else f"{hours:g} h"
-        print(f"added {record_no}  {type_name:<16} by {tech_name:<11} waiting {age}")
-    print(f"{unit_name}: {waiting} scans now waiting for approval")
+        print(f"added {record_no}  {type_name:<16} by {tech_name:<11} submitted {age} ago")
+    print(f"{unit_name}: {submitted_total} submitted scans now")
 
 
 if __name__ == "__main__":

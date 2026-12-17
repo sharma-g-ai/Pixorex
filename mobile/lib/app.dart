@@ -16,14 +16,15 @@ import 'features/auth/splash_screen.dart';
 import 'features/home/home_screen.dart';
 import 'core/secure_store.dart';
 import 'core/api_exception.dart';
+import 'features/scan/capture_models.dart';
 import 'features/scan/label_reader.dart';
 import 'features/scan/location_pick.dart';
 import 'features/scan/my_scans_screen.dart';
 import 'features/scan/new_scan_flow.dart';
 import 'features/scan/photo_source.dart';
-import 'features/scan/rejection_screens.dart';
 import 'features/scan/scan_models.dart' show MyScan;
 import 'features/scan/scan_repository.dart';
+import 'features/scan/scan_send_queue.dart';
 
 /// Source of links that open the app (invite links). A seam so tests can fake it.
 abstract class LinkSource {
@@ -72,6 +73,10 @@ class _PixorexAppState extends State<PixorexApp> {
   /// Invite tokens accepted in this run of the app.
   final _accepted = <String>{};
 
+  /// Captured scans being sent in the background; lives as long as the app, across units.
+  late final _sendQueue = ScanSendQueue(currentUserId: () => _session.me?.userId);
+  late final SessionController _session = context.read<SessionController>();
+
   @override
   void initState() {
     super.initState();
@@ -79,11 +84,15 @@ class _PixorexAppState extends State<PixorexApp> {
     widget.linkSource.initialLink().then((u) {
       if (u != null) _onLink(u);
     });
-    context.read<SessionController>().restore();
+    _session.restore();
+    // A technician's held scans go once they are signed in again.
+    _session.addListener(_sendQueue.pump);
   }
 
   @override
   void dispose() {
+    _session.removeListener(_sendQueue.pump);
+    _sendQueue.dispose();
     _sub?.cancel();
     super.dispose();
   }
@@ -127,13 +136,15 @@ class _PixorexAppState extends State<PixorexApp> {
         photoSource: widget.photoSource ?? DevicePhotoSource.new,
         labelReader: widget.labelReader ?? MlKitLabelReader.new,
         store: widget.store,
+        sendQueue: _sendQueue,
       ),
     );
   }
 }
 
 class _AuthGate extends StatelessWidget {
-  const _AuthGate({required this.photoSource, required this.labelReader, required this.store});
+  const _AuthGate({required this.photoSource, required this.labelReader, required this.store, required this.sendQueue});
+  final ScanSendQueue sendQueue;
   final PhotoSource Function() photoSource;
   final LabelReader Function() labelReader;
   final SecureStore store;
@@ -167,16 +178,17 @@ class _AuthGate extends StatelessWidget {
           unitName: unit!.name ?? '',
           tenantName: session.me!.tenantName,
           retakeOf: retakeOf,
+          sendQueue: sendQueue,
+          userId: session.me!.userId,
           onMyScans: retakeOf == null ? () => openMyScans(nav, scans, unit.name ?? '', retake) : null,
         );
-    retake = retakeWith(nav, scans, flow, photoSource);
+    retake = retakeWith(nav, scans, flow);
 
     return HomeShell(
       key: ValueKey(buId), // a fresh Home (and its lists) for each unit
       scans: scans,
       onNewScan: () => nav.push(MaterialPageRoute<void>(builder: (_) => flow())),
       onMyScans: ({String? tab}) => openMyScans(nav, scans, unit!.name ?? '', retake, tab: tab),
-      onRetake: retake,
     );
   }
 }
@@ -193,34 +205,21 @@ Future<void> openMyScans(
       builder: (context) => MyScansScreen(scans: scans, unitName: unitName, initialTab: tab, onRetake: retake),
     ));
 
-/// Retake [old] for its type and place: a rejected scan gets one photo and a confirm
-/// (design 71-72), a failed one the full capture flow (design 65). True once sent.
+/// Retake [old], whose label couldn't be read, for its type and place (design 65). True once
+/// sent.
 Future<bool> Function(MyScan old) retakeWith(
   NavigatorState nav,
   ScanRepository scans,
   NewScanFlow Function({RetakeOf? retakeOf}) flow,
-  PhotoSource Function() photoSource,
 ) =>
     (old) async {
           try {
             final scan = await scans.scan(old.scanId);
-            // No type: the old scan failed before the AI picked one, so the retake is picked again.
+            // Shown on the retake screens only: the new scan takes the unit's current paint type
+            // on the server, whatever the old one was (15 Dec 2026).
             final type = scan.equipmentTypeId == null
                 ? null
-                : (await scans.equipmentTypes(scan.buId)).where((t) => t.typeId == scan.equipmentTypeId).firstOrNull;
-            if (scan.equipmentTypeId != null && type == null) {
-              throw ApiException(
-                status: 409,
-                code: 'type-not-published',
-                title: '${scan.equipmentTypeName} is no longer set up for this unit. Ask your BU Admin.',
-              );
-            }
-            if (scan.reviewStatus == 'rejected' && type != null) {
-              final sent = await nav.push<bool>(MaterialPageRoute(
-                builder: (_) => RejectedRetakeScreen(scans: scans, old: scan, type: type, photoSource: photoSource),
-              ));
-              return sent == true;
-            }
+                : EquipmentType(typeId: scan.equipmentTypeId!, name: scan.equipmentTypeName);
             final sent = await nav.push<bool>(MaterialPageRoute(
               builder: (_) => flow(
                 retakeOf: RetakeOf(

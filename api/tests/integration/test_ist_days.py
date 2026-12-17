@@ -11,7 +11,7 @@ from typing import Any
 
 from tests.integration.conftest import Api
 from tests.integration.helpers import BO, ERIN, TARA, TENANT_A
-from tests.integration.scans import waiting_scan
+from tests.integration.scans import submitted_scan
 from tests.integration.test_s2_identity import P04
 
 # March 2027 is inside the audit log partitions and free of every other test's rows.
@@ -21,7 +21,7 @@ FIRST_MINUTE_OF_NEXT_DAY = "2027-03-18T18:30:00+00:00"  # = 19 Mar 00:00 IST
 
 
 def _scan_at(owner_sql: Any, when: str) -> dict[str, str]:
-    scan = waiting_scan(owner_sql, TARA)
+    scan = submitted_scan(owner_sql, TARA)
     owner_sql(
         "UPDATE scan SET captured_at = %s::timestamptz WHERE id = %s", (when, scan["scan_id"])
     )
@@ -123,7 +123,7 @@ def test_this_month_counts_start_on_the_first_in_india(api: Api, owner_sql: Any)
         "SELECT date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
     )[0][0]
     before = _unit_count(api)
-    scan = waiting_scan(owner_sql, TARA)
+    scan = submitted_scan(owner_sql, TARA)
     # One minute into the month in India.
     owner_sql(
         "UPDATE scan SET created_at = %s::timestamptz + interval '1 minute' WHERE id = %s",

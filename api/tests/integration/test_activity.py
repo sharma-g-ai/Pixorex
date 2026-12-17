@@ -80,7 +80,7 @@ def _notify(owner_sql: Any, user: str, title: str) -> str:
     rows = owner_sql(
         "INSERT INTO notification (tenant_id, recipient_user_id, bu_id, kind, object_type,"
         " object_id, title, body)"
-        " VALUES (%s, %s, %s, 'batch_reminder', 'review_batch', %s, %s, 'second line')"
+        " VALUES (%s, %s, %s, 'invite_expired', 'invite', %s, %s, 'second line')"
         " RETURNING id",
         (TENANT_A, user, P04, str(uuid.uuid4()), title),
     )

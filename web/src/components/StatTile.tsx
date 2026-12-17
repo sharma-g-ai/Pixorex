@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 interface StatTileProps {
   value: number | string
   label: string
-  /** Makes the tile a link, e.g. "waiting review →" to the review queue. */
+  /** Makes the tile a link, e.g. "scans this month →" to Scans. */
   to?: string
   tone?: 'default' | 'warning'
 }

@@ -34,8 +34,7 @@ const units: BusinessUnit[] = [
     name: 'PPG Plant 04 — Coatings',
     facility_name: 'Plant 04',
     bu_admin: rk,
-    waiting_count: 23,
-    escalated_count: 9,
+    scans_this_month: 23,
     technician_count: 14,
     locations_status: 'published',
   },
@@ -52,7 +51,7 @@ const units: BusinessUnit[] = [
     name: 'PPG Plant 05 — Powder Coatings',
     facility_name: 'Plant 05',
     bu_admin: rk,
-    waiting_count: 6,
+    scans_this_month: 6,
     locations_status: 'published',
   },
   {
@@ -60,8 +59,7 @@ const units: BusinessUnit[] = [
     name: 'PPG Plant 11 — Resins',
     facility_name: 'Plant 11',
     bu_admin: null,
-    waiting_count: 9,
-    escalated_count: 3,
+    scans_this_month: 9,
     locations_status: 'published',
   },
 ]
@@ -83,12 +81,13 @@ function renderPage(data: BusinessUnit[] | undefined) {
 }
 
 describe('UnitsOverviewPage', () => {
-  it('GIVEN three units THEN shows a card per unit and the company line', () => {
+  it('GIVEN three units THEN shows a card per unit', () => {
     renderPage(units)
-    expect(screen.getByText('PPG Industries · 4 business units')).toBeInTheDocument()
     expect(screen.getAllByRole('article')).toHaveLength(4)
     const plant04 = within(screen.getByRole('article', { name: 'PPG Plant 04 — Coatings' }))
     expect(plant04.getByText('14 technicians')).toBeInTheDocument()
+    expect(plant04.getByText('23')).toBeInTheDocument()
+    expect(plant04.getByText('scans this month')).toBeInTheDocument()
   })
 
   it('GIVEN a BU Admin running two units THEN each card says which other unit they run', () => {
@@ -112,10 +111,9 @@ describe('UnitsOverviewPage', () => {
     expect(plant11.getByText(/Invite to m\.lopez@ppg\.com pending/)).toBeInTheDocument()
   })
 
-  it('GIVEN escalations and a vacant unit THEN Needs you shows the totals', () => {
+  it('GIVEN a vacant unit THEN Needs you counts it, and nothing waits for approval', () => {
     renderPage(units)
-    const scans = within(screen.getByRole('region', { name: 'Scans waiting over 24 hours' }))
-    expect(scans.getByText('12')).toBeInTheDocument()
+    expect(screen.queryByText(/waiting/)).toBeNull()
     const vacant = within(screen.getByRole('region', { name: 'Units without a BU Admin' }))
     expect(vacant.getByText('1')).toBeInTheDocument()
   })

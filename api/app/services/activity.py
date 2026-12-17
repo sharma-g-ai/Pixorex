@@ -11,6 +11,7 @@ from app.core.paging import PageInfo, decode_cursor, encode_cursor
 from app.core.problems import ProblemError
 from app.repositories import activity
 
+# override and escalation: only on rows written before Dec 2026 (nothing writes them now).
 Category = Literal[
     "sign_in",
     "users",
@@ -22,25 +23,7 @@ Category = Literal[
     "export",
     "retention",
 ]
-NotificationKind = Literal[
-    "scan_waiting_1d",
-    "scan_waiting_1w",
-    "scans_escalated",
-    "unit_no_bu_admin",
-    "escalation_reminder",
-    "batch_delegated",
-    "batch_no_progress",
-    "batch_reminder",
-    "batch_reassigned",
-    "batch_taken_back",
-    "scan_removed_from_batch",
-    "scan_approved",
-    "scan_rejected",
-    "decision_overridden",
-    "ea_delegated_in_unit",
-    "invite_expired",
-    "export_ready",
-]
+NotificationKind = Literal["unit_no_bu_admin", "invite_expired", "export_ready"]
 
 
 class AuditEntry(BaseModel):

@@ -16,8 +16,8 @@ _TYPE = (
 )
 _FIELD = (
     "SELECT id AS field_id, field_key, label, data_type, options, is_required,"
-    " sort_order, description, is_unique_in_unit, flag_below_confidence::float AS"
-    " flag_below_confidence, origin FROM field_definition"
+    " sort_order, description, is_unique_in_unit, is_primary_key,"
+    " flag_below_confidence::float AS flag_below_confidence, origin FROM field_definition"
 )
 
 
@@ -121,11 +121,11 @@ async def add_field(
 ) -> UUID:
     cur = await conn.execute(
         "INSERT INTO field_definition (tenant_id, type_version_id, field_key, label, data_type,"
-        " options, is_required, sort_order, description, is_unique_in_unit,"
+        " options, is_required, sort_order, description, is_unique_in_unit, is_primary_key,"
         " flag_below_confidence, origin) VALUES (%(tenant)s, %(version)s, %(field_key)s,"
         " %(label)s, %(data_type)s, %(options)s::jsonb, %(is_required)s,"
-        " %(sort_order)s, %(description)s, %(is_unique_in_unit)s, %(flag_below_confidence)s,"
-        " %(origin)s) RETURNING id",
+        " %(sort_order)s, %(description)s, %(is_unique_in_unit)s, %(is_primary_key)s,"
+        " %(flag_below_confidence)s, %(origin)s) RETURNING id",
         {**values, "options": _json(values["options"]), "tenant": tenant_id, "version": version_id},
     )
     return await returned_id(cur)
@@ -136,9 +136,18 @@ async def update_field(conn: Conn, field_id: UUID, values: dict[str, Any]) -> No
         "UPDATE field_definition SET field_key = %(field_key)s, label = %(label)s,"
         " data_type = %(data_type)s, options = %(options)s::jsonb, is_required = %(is_required)s,"
         " description = %(description)s,"
-        " is_unique_in_unit = %(is_unique_in_unit)s,"
+        " is_unique_in_unit = %(is_unique_in_unit)s, is_primary_key = %(is_primary_key)s,"
         " flag_below_confidence = %(flag_below_confidence)s WHERE id = %(id)s",
         {**values, "options": _json(values["options"]), "id": field_id},
+    )
+
+
+async def clear_primary_key(conn: Conn, version_id: UUID) -> None:
+    """A type counts by one field at most: choosing another field moves the key there."""
+    await conn.execute(
+        "UPDATE field_definition SET is_primary_key = false"
+        " WHERE type_version_id = %s AND is_primary_key",
+        (version_id,),
     )
 
 

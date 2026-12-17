@@ -7,14 +7,13 @@ import { vacantUnits } from './vacantUnits'
 import { VacantUnitsPage } from './VacantUnitsPage'
 
 const resend = vi.fn()
-const unit = (id: string, admin: string | null, waiting: number) =>
+const unit = (id: string, admin: string | null, scans: number) =>
   ({
     bu_id: id,
     name: `Plant ${id}`,
     facility_name: `Site ${id}`,
     bu_admin: admin ? { user_id: admin, full_name: admin } : null,
-    waiting_count: waiting,
-    escalated_count: 2,
+    scans_this_month: scans,
     locations_status: 'published',
   }) as BusinessUnit
 const invite = (
@@ -62,7 +61,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('vacant units', () => {
-  it('lists only units without a BU Admin, most waiting first, with the latest invite', () => {
+  it('lists only units without a BU Admin, busiest first, with the latest invite', () => {
     const rows = vacantUnits(units, invites)
     expect(rows.map((r) => r.unit.bu_id)).toEqual(['12', '11'])
     expect(rows[1]?.invite?.invite_id).toBe('new')
@@ -119,9 +118,9 @@ describe('Units without a BU Admin: no repeated text', () => {
     expect(screen.getByRole('link', { name: '← Back to overview' })).toBeInTheDocument()
   })
 
-  it('GIVEN the page THEN the 24-hour rule is said once, at the top, not on every unit', () => {
+  it('GIVEN the page THEN the rule is said once, at the top, not on every unit', () => {
     page()
-    expect(screen.getAllByText(/scans that wait over 24 hours come to you/)).toHaveLength(1)
+    expect(screen.getAllByText(/only one who can correct the unit's scans/)).toHaveLength(1)
   })
 
   it('GIVEN a unit card THEN it has no line about where an expired invite shows up', () => {

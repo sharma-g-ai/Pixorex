@@ -16,28 +16,13 @@ export const navigation: Record<DashboardRole, NavItem[]> = {
     { path: '/bu-admins', label: 'BU Admins', icon: 'users', task: 'PX-04-T08 (EA-01)' },
     { path: '/locations', label: 'Locations', icon: 'pin', task: 'SPEC-PX-05 (EA-02), Sprint 3' },
     { path: '/scans', label: 'Scans', icon: 'table', task: 'SPEC-PX-08 (EA-03), Sprint 4' },
-    {
-      path: '/escalations',
-      label: 'Escalated scans',
-      icon: 'check-square',
-      task: 'SPEC-PX-08 (EA-03), Sprint 4',
-    },
+    { path: '/inventory', label: 'Inventory', icon: 'box', task: 'Inventory, Dec 2026' },
     { path: '/audit-log', label: 'Audit log', icon: 'file', task: 'SPEC-PX-07 (EA-04), Sprint 4' },
   ],
   bu_admin: [
     { path: '/home', label: 'Home', icon: 'home', task: 'BU home, Sprint 4' },
-    {
-      path: '/review-queue',
-      label: 'Review queue',
-      icon: 'check-square',
-      task: 'SPEC-PX-08 (BU-03), Sprint 4',
-    },
-    {
-      path: '/delegations',
-      label: 'Delegations',
-      icon: 'delegate',
-      task: 'SPEC-PX-08 (BU-04), Sprint 4',
-    },
+    { path: '/scans', label: 'Scans', icon: 'table', task: 'SPEC-PX-08 (BU-03), Sprint 4' },
+    { path: '/inventory', label: 'Inventory', icon: 'box', task: 'Inventory, Dec 2026' },
     {
       path: '/equipment-types',
       label: 'Equipment types',

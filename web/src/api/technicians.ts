@@ -18,7 +18,7 @@ export function useTechnicians(buId: string) {
 
 /**
  * Contract 1.19: removes the technician from this unit. The API signs them out of
- * the unit and returns their open batch to the review queue.
+ * the unit.
  */
 export function useRemoveTechnician(buId: string) {
   const queryClient = useQueryClient()

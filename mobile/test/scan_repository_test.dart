@@ -37,7 +37,7 @@ Map<String, dynamic> scanJson({
       'location_node_id': 'n1',
       'location_path': 'Plant 04 / Line 2',
       'processing_status': processing,
-      'review_status': 'draft',
+      'review_status': null,
       'retake_of_scan_id': null,
       'photos': [
         {'photo_no': 2, 'view_url': 'https://minio/2'},
@@ -74,7 +74,6 @@ void main() {
       ..['contract_id'] = null);
     expect(s.equipmentTypeId, isNull);
     expect(s.equipmentTypeName, 'Type not picked yet');
-    expect(s.hasTypeMismatch, isFalse);
   });
 
   group('ApiClient additions', () {
@@ -124,7 +123,6 @@ void main() {
       final scan = await repo.createScan(
         buId: 'b1',
         clientCaptureId: 'cap-1',
-        equipmentTypeId: 't1',
         locationNodeId: 'n1',
         photoCount: 2,
         capturedAt: DateTime.utc(2026, 11, 3, 9, 30),
@@ -135,6 +133,7 @@ void main() {
       expect(body['client_capture_id'], 'cap-1');
       expect(body['captured_at'], '2026-11-03T09:30:00.000Z');
       expect(body.containsKey('retake_of_scan_id'), isFalse);
+      expect(body.containsKey('equipment_type_id'), isFalse); // the unit's type, set by the server
       expect(scan.recordNo, 'REC-12');
     });
 
@@ -160,12 +159,6 @@ void main() {
       expect(scan.photoUrls, ['https://minio/1', 'https://minio/2']);
       expect(scan.fields.single.isFlagged, isTrue);
       expect(scan.fields.single.confidence, 0.42);
-      expect(scan.hasTypeMismatch, isFalse);
-    });
-
-    test('GIVEN the AI suggests another type WHEN read THEN it is a type mismatch', () async {
-      final repo = repoFor(MockClient((r) async => json(scanJson(suggested: 't2'))));
-      expect((await repo.scan('s1')).hasTypeMismatch, isTrue);
     });
 
     test('GIVEN a scan still extracting WHEN read THEN keep polling', () async {
@@ -177,7 +170,7 @@ void main() {
       late http.Request seen;
       final repo = repoFor(MockClient((r) async {
         seen = r;
-        return json({'revision_no': 1, 'review_status': 'waiting_for_approval'}, 201);
+        return json({'revision_no': 1, 'review_status': 'submitted'}, 201);
       }));
       await repo.submitRevision('s1',
           idempotencyKey: 'press-1',
@@ -202,18 +195,6 @@ void main() {
         repo.confirmUpload('s1'),
         throwsA(isA<ApiException>().having((e) => e.code, 'code', 'photos-missing')),
       );
-    });
-
-    test('GIVEN a type mismatch WHEN reExtract THEN it sends the new type with a fresh key', () async {
-      late http.Request seen;
-      final repo = repoFor(MockClient((r) async {
-        seen = r;
-        return json({}, 202);
-      }));
-      await repo.reExtract('s1', 't2');
-      expect(seen.url.path, '/api/v1/scans/s1/re-extract');
-      expect(seen.headers['Idempotency-Key'], isNotEmpty);
-      expect(jsonDecode(seen.body), {'equipment_type_id': 't2'});
     });
   });
 }

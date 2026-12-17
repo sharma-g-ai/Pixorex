@@ -141,8 +141,7 @@ def unit(api: "Api", owner_sql: Any) -> dict[str, str]:
 
 def _body(unit: dict[str, str], **extra: Any) -> dict[str, Any]:
     return {
-        "client_capture_id": _id(),
-        "equipment_type_id": unit["type"],
+        "client_capture_id": _id(),  # no equipment_type_id: the unit's type (no type picker)
         "location_node_id": unit["bin"],
         "photo_count": 2,
         "captured_at": "2026-10-19T09:30:00Z",
@@ -175,11 +174,17 @@ def _put(
     )
 
 
-def _confirmed(api: "Api", unit: dict[str, str]) -> dict[str, Any]:
-    """A scan with photo 1 sent and its upload confirmed (attempt 1 queued)."""
+LABEL_TEXT = "S/N SN-77 480 V"  # what the phone's ML Kit read from photo 1
+
+
+def _confirmed(api: "Api", unit: dict[str, str], text: str | None = LABEL_TEXT) -> dict[str, Any]:
+    """A scan with photo 1 sent and its upload confirmed with the phone's OCR text (attempt 1
+    queued). text=None: confirmed without text, which the worker fails (photos aren't read)."""
     scan = _create(api, unit, _body(unit)).json()
     assert _put(api, scan["scan_id"], 1).status_code == 204
-    assert api.post(f"/scans/{scan['scan_id']}/upload-complete", TARA).status_code == 202
+    body = {"ocr_texts": [text]} if text is not None else None
+    sent = api.post(f"/scans/{scan['scan_id']}/upload-complete", TARA, json=body)
+    assert sent.status_code == 202, sent.text
     return scan
 
 

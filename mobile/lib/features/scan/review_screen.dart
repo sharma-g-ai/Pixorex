@@ -12,6 +12,7 @@ import 'scan_details_screen.dart' show ScanHistoryScreen;
 import 'scan_models.dart';
 import 'scan_repository.dart';
 import 'scan_thumb.dart' show NetworkPhoto;
+import 'used_values.dart';
 
 const _green = Color(0xFF3C9F40);
 const _amber = Color(0xFFE8A02C);
@@ -19,7 +20,7 @@ const _red = Color(0xFFC0392B);
 /// Read values: the app font with fixed-width digits, so 0/O and 1/I line up to compare.
 const _mono = TextStyle(fontFamily: kFontFamily, fontFeatures: [FontFeature.tabularFigures()]);
 
-/// Check what the AI read and send the scan to a reviewer (design 57-62).
+/// Check what the AI read and submit the scan (design 57-62).
 /// Pops with `true` once the revision is accepted by the API, `false` when discarded.
 class ReviewScreen extends StatefulWidget {
   const ReviewScreen({super.key, required this.scans, required this.scanId, this.pollEvery = const Duration(seconds: 3)});
@@ -45,9 +46,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
   String? _key;
   String? _keyBody;
 
-  /// The type-mismatch question is asked once per visit (design 54).
-  bool _askedMismatch = false;
-
   @override
   void initState() {
     super.initState();
@@ -70,44 +68,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
         _draft = ReviewDraft(scan);
       });
       if (!scan.isSettled) _poll = Timer(widget.pollEvery, _load);
-      if (scan.hasTypeMismatch && scan.reviewStatus == 'draft' && !_askedMismatch) {
-        _askedMismatch = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _mismatch(scan));
-      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _loadError = e.message);
-    }
-  }
-
-  /// Design 54: the photo looks like another type than the one chosen.
-  Future<void> _mismatch(Scan scan) async {
-    final suggestedId = scan.latestAttempt!.suggestedTypeId!;
-    String? suggested;
-    try {
-      suggested = (await widget.scans.equipmentTypes(scan.buId)).where((t) => t.typeId == suggestedId).firstOrNull?.name;
-    } on ApiException {
-      // Asked without the name: the choice still works.
-    }
-    if (!mounted) return;
-    final detected = scan.latestAttempt!.detectedLabel;
-    final choice = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => _MismatchDialog(
-        detected: detected,
-        selected: scan.equipmentTypeName,
-        suggested: suggested,
-        canReExtract: scan.attemptsUsed < Scan.maxAttempts,
-      ),
-    );
-    if (!mounted) return;
-    if (choice == 'discard') return _discard();
-    if (choice != 'reextract') return;
-    try {
-      await widget.scans.reExtract(scan.scanId, suggestedId);
-      await _load(); // now extracting as the new type: this page waits for it
-    } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -118,7 +80,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Discard ${s.equipmentTypeName}?'),
-        content: const Text("It's removed from My Scans and can't be recovered. Nothing is sent to the reviewer."),
+        content: const Text("It's removed from My Scans and can't be recovered. Nothing is submitted."),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(
@@ -140,7 +102,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
   bool get _reviewable {
     final s = _draft?.scan;
-    return s != null && s.processingStatus == 'ready_to_review' && (s.reviewStatus == 'draft' || s.reviewStatus == 'rejected');
+    return s != null && s.processingStatus == 'ready_to_review' && s.reviewStatus == null;
   }
 
   Future<void> _submit() async {
@@ -177,7 +139,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _sendError = switch (e.code) {
-            'network' => "Couldn't send. Check your connection and tap Submit for review again.",
+            'network' => "Couldn't send. Check your connection and tap Submit again.",
             'invalid-state' => 'This scan changed since you opened it. Go back and open it again.',
             _ => e.message,
           });
@@ -200,7 +162,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   Text(f.isFlagged ? flagText(f) : 'Required', style: const TextStyle(fontSize: 12, color: Brand.muted)),
                 ]),
               ),
-            const Text("Fill it in, or tell the reviewer it can't be read on the equipment.",
+            const Text("Fill it in, or say it can't be read on the equipment.",
                 style: TextStyle(fontSize: 12.5, color: Brand.body)),
           ]),
           actions: [
@@ -264,7 +226,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   : _discard(),
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'history', child: Text('History')),
-                if (s.reviewStatus == 'draft' && s.isSettled) const PopupMenuItem(value: 'discard', child: Text('Discard scan')),
+                if (s.reviewStatus == null && s.isSettled) const PopupMenuItem(value: 'discard', child: Text('Discard scan')),
               ],
             ),
           if (d != null && _reviewable && d.flagged.isNotEmpty)
@@ -330,6 +292,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 answer: d.answerFor(f),
                 onAnswer: (a) => setState(() => d.answer(f, a)),
                 onUnreadable: () => _markUnreadable(f),
+                // Only the field scans are counted by has values worth offering.
+                suggest: f.isPrimaryKey && d.scan.equipmentTypeId != null
+                    ? (q) => widget.scans.countValues(d.scan.equipmentTypeId!, q)
+                    : null,
               ),
             ),
         ]),
@@ -349,10 +315,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
           if (_sendError != null)
             Padding(padding: const EdgeInsets.only(bottom: 10), child: InfoBanner(text: _sendError!, error: true)),
           PillButton(
-            label: left > 0 ? 'Submit for review · $left left to check' : 'Submit for review',
+            label: left > 0 ? 'Submit · $left left to check' : 'Submit',
             loading: _sending,
             onPressed: d.canSubmit ? _submit : null,
           ),
+          if (d.missingKey case final key?) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Enter ${key.label} to submit: scans are counted by it',
+              key: const Key('count-field-hint'),
+              style: const TextStyle(fontSize: 11.5, color: Brand.errorInk),
+            ),
+          ] else
           // Only a hint that changes what to do: required fields that would go empty.
           if (left == 0 && empty > 0) ...[
             const SizedBox(height: 8),
@@ -435,11 +409,14 @@ class PhotoZoom extends StatelessWidget {
 }
 
 class _FieldCard extends StatefulWidget {
-  const _FieldCard({super.key, required this.field, required this.answer, required this.onAnswer, required this.onUnreadable});
+  const _FieldCard({super.key, required this.field, required this.answer, required this.onAnswer, required this.onUnreadable, this.suggest});
   final AiField field;
   final FieldAnswer answer;
   final ValueChanged<FieldAnswer> onAnswer;
   final VoidCallback onUnreadable;
+
+  /// Values already used in this field that match what is typed; null when none are offered.
+  final Future<List<CountValue>> Function(String typed)? suggest;
 
   @override
   State<_FieldCard> createState() => _FieldCardState();
@@ -462,6 +439,13 @@ class _FieldCardState extends State<_FieldCard> {
     final v = _text.text.trim();
     if (v.isEmpty) return;
     widget.onAnswer(v == f.aiValue ? const FieldAnswer.accepted() : FieldAnswer.corrected(v));
+  }
+
+  /// A value picked from the ones already used is saved at once, like typing it and Save.
+  void _pick(String value) {
+    _text.text = value;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _save();
   }
 
   void _reopen() {
@@ -524,7 +508,7 @@ class _FieldCardState extends State<_FieldCard> {
       children: [
         _Chip(flagText(f)),
         if (_editing)
-          _Input(controller: _text, field: f, border: wrong ? _red : _amber, onSubmitted: _save)
+          _input(border: wrong ? _red : _amber)
         else
           Text(f.aiValue!, style: _mono.copyWith(fontSize: 16, fontWeight: FontWeight.w600)),
         Row(children: [
@@ -538,10 +522,21 @@ class _FieldCardState extends State<_FieldCard> {
         ]),
         Align(
           alignment: Alignment.centerRight,
-          child: _Link('Mark unreadable', widget.onUnreadable, key: Key('unreadable-${f.fieldKey}')),
+          child: f.isPrimaryKey
+              ? const SizedBox.shrink()
+              : _Link('Mark unreadable', widget.onUnreadable, key: Key('unreadable-${f.fieldKey}')),
         ),
       ],
     );
+  }
+
+  /// The box to type in, with the values already used under it for the counted field.
+  Widget _input({required Color border, String? hint, Widget? trailing}) {
+    final input = _Input(
+        controller: _text, field: f, border: border, hint: hint, onSubmitted: _save, trailing: trailing);
+    final suggest = widget.suggest;
+    if (suggest == null) return input;
+    return UsedValues(controller: _text, suggest: suggest, onPick: _pick, child: input);
   }
 
   Widget _emptyCard() => Container(
@@ -566,12 +561,9 @@ class _FieldCardState extends State<_FieldCard> {
           const SizedBox(height: 7),
           _Chip(flagText(f), error: true),
           const SizedBox(height: 7),
-          _Input(
-            controller: _text,
-            field: f,
+          _input(
             border: const Color(0xFFE8A79E),
             hint: 'Add ${f.label[0].toLowerCase()}${f.label.substring(1)}',
-            onSubmitted: _save,
             trailing: ValueListenableBuilder(
               valueListenable: _text,
               builder: (_, v, _) => v.text.trim().isEmpty ? const SizedBox.shrink() : TextButton(onPressed: _save, child: const Text('Save')),
@@ -580,7 +572,9 @@ class _FieldCardState extends State<_FieldCard> {
           const SizedBox(height: 7),
           Align(
             alignment: Alignment.centerRight,
-            child: _Link('Mark unreadable', widget.onUnreadable, key: Key('unreadable-${f.fieldKey}')),
+            child: f.isPrimaryKey
+                ? const SizedBox.shrink()
+                : _Link('Mark unreadable', widget.onUnreadable, key: Key('unreadable-${f.fieldKey}')),
           ),
         ]),
       );
@@ -763,7 +757,7 @@ class _UnreadableSheetState extends State<_UnreadableSheet> {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Mark ${widget.field.label} as unreadable?', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
-              const Text("Use this when the value really can't be read on the equipment. The reviewer will see your reason.",
+              const Text("Use this when the value really can't be read on the equipment. Your reason is kept with the scan.",
                   style: TextStyle(fontSize: 12.5, color: Brand.body)),
               const SizedBox(height: 8),
               RadioGroup<UnreadableReason>(
@@ -803,8 +797,7 @@ class _Status extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, title, text) = switch ((scan.processingStatus, scan.reviewStatus)) {
-      (_, 'waiting_for_approval') => (Icons.hourglass_top, 'With the reviewer', 'You sent this scan for review. You will see the decision in My Scans.'),
-      (_, 'approved') => (Icons.check_circle_outline, 'Approved', 'This scan was approved.'),
+      (_, 'submitted') => (Icons.check_circle_outline, 'Submitted', 'Nothing more to do.'),
       (_, 'closed' || 'discarded') => (Icons.block, 'Closed', 'This scan is no longer in use.'),
       ('failed', _) => (Icons.error_outline, 'Extraction failed', "The label couldn't be read this time. Retry from My Scans."),
       ('retake_required', _) => (Icons.photo_camera_outlined, 'Retake needed', 'The label was tried 3 times. Take new photos from My Scans.'),
@@ -820,110 +813,6 @@ class _Status extends StatelessWidget {
           const SizedBox(height: 8),
           Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Brand.body)),
           if (!scan.isSettled) ...[const SizedBox(height: 20), const CircularProgressIndicator()],
-        ]),
-      ),
-    );
-  }
-}
-
-/// Type mismatch (design 54): what the AI saw, then three full-width choices stacked by
-/// importance, big enough for gloved hands. Pops 'keep', 'reextract' or 'discard'.
-class _MismatchDialog extends StatelessWidget {
-  const _MismatchDialog({required this.detected, required this.selected, required this.suggested, required this.canReExtract});
-  final String? detected;
-  final String selected;
-  final String? suggested;
-  final bool canReExtract;
-
-  static const _ink = Color(0xFF1B1E7A);
-
-  @override
-  Widget build(BuildContext context) {
-    final bold = const TextStyle(fontWeight: FontWeight.w700);
-    return Dialog(
-      backgroundColor: Colors.white,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: const BoxDecoration(color: Color(0xFFFDEBD8), shape: BoxShape.circle),
-            child: const Icon(Icons.warning_amber_rounded, color: Brand.warn, size: 28),
-          ),
-          const SizedBox(height: 10),
-          const Text('Type mismatch', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: _ink)),
-          const SizedBox(height: 10),
-          Text.rich(
-            TextSpan(style: const TextStyle(fontSize: 14, color: Color(0xFF3D434B), height: 1.55), children: [
-              if (detected != null) ...[
-                const TextSpan(text: 'Image appears to be: '),
-                TextSpan(text: detected, style: bold),
-                const TextSpan(text: '. '),
-              ],
-              const TextSpan(text: 'You selected: '),
-              TextSpan(text: selected, style: bold),
-              const TextSpan(text: '.'),
-              if (suggested != null) ...[
-                const TextSpan(text: ' Suggested type: '),
-                TextSpan(text: suggested, style: bold),
-                const TextSpan(text: '.'),
-              ],
-            ]),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            canReExtract
-                ? 'Re-extract as the suggested type, keep the current results, or discard?'
-                : 'All 3 reads are used. Keep the current results, or discard?',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12.5, color: Brand.hint, height: 1.45),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context, 'keep'),
-              style: FilledButton.styleFrom(
-                backgroundColor: _ink,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, fontFamily: kFontFamily),
-              ),
-              child: const Text('Keep results'),
-            ),
-          ),
-          if (canReExtract) ...[
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context, 'reextract'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: _ink,
-                  side: const BorderSide(color: _ink, width: 1.5),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, fontFamily: kFontFamily),
-                ),
-                icon: const Icon(Icons.refresh, size: 18),
-                label: Text('Re-extract as ${suggested ?? 'the suggested type'}', overflow: TextOverflow.ellipsis),
-              ),
-            ),
-          ],
-          const SizedBox(height: 4),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'discard'),
-            style: TextButton.styleFrom(
-              foregroundColor: Brand.error,
-              minimumSize: const Size(120, 44),
-              textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, fontFamily: kFontFamily),
-            ),
-            child: const Text('Discard'),
-          ),
         ]),
       ),
     );

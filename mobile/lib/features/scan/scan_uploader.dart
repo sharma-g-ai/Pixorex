@@ -31,7 +31,6 @@ class ScanUploader {
     final scan = await _scans.createScan(
       buId: buId,
       clientCaptureId: draft.clientCaptureId,
-      equipmentTypeId: draft.type?.typeId,
       locationNodeId: locationNodeId,
       photoCount: draft.photos.length,
       capturedAt: draft.capturedAt,

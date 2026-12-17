@@ -10,12 +10,6 @@ from app.repositories.rows import returned_id
 _UNIT = (
     "SELECT bu.id AS bu_id, bu.name, bu.facility_name, a.id AS admin_id,"
     " a.full_name AS admin_name, coalesce(l.status, 'not_published') AS locations_status,"
-    " (SELECT count(*) FROM scan s WHERE s.bu_id = bu.id"
-    "   AND s.review_status = 'waiting_for_approval') AS waiting_count,"
-    " (SELECT count(*) FROM escalation e WHERE e.bu_id = bu.id"
-    "   AND e.resolved_at IS NULL) AS escalated_count,"
-    " (SELECT count(*) FROM review_assignment ra JOIN review_batch rb ON rb.id = ra.batch_id"
-    "   WHERE rb.bu_id = bu.id AND ra.status = 'assigned') AS delegated_count,"
     " (SELECT count(*) FROM user_unit_role t WHERE t.bu_id = bu.id"
     "   AND t.role = 'field_technician' AND t.removed_at IS NULL) AS technician_count,"
     " (SELECT count(*) FROM scan s WHERE s.bu_id = bu.id"

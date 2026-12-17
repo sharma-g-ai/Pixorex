@@ -15,7 +15,7 @@ info:
     \ first, then unit, again in PostgreSQL.\n- Errors use RFC 9457 Problem Details (application/problem+json).\
     \ The type URI is the\n  stable error code, e.g. /problems/locked-after-publish.\n- Retried creates carry Idempotency-Key.\
     \ Same key + same body returns the first result;\n  same key + different body returns 409 /problems/idempotency-conflict.\n\
-    \  For scans the key equals client_capture_id.\n- Status changes are actions (POST .../decisions, .../publish),\
+    \  For scans the key equals client_capture_id.\n- Status changes are actions (POST .../discard, .../publish),\
     \ never PATCH status.\n  Wrong state returns 409.\n- V3 tables have no row_version column, so If-Match / ETag\
     \ are not used in these\n  contracts (decision pending: add row_version or keep 409 state checks only).\n- Every\
     \ operation lists x-roles (V3 user_unit_role.role, or public), x-brd (stories)\n  and x-sprint (Release Plan\
@@ -195,8 +195,7 @@ components:
                 type: string
     Role:
       type: string
-      description: user_unit_role.role (V3 Domain 1). A field_technician holding an active review assignment acts
-        as delegated_technician for that scan.
+      description: user_unit_role.role (V3 Domain 1).
       enum:
       - enterprise_admin
       - bu_admin

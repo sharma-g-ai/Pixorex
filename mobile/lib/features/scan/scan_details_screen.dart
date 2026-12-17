@@ -20,7 +20,7 @@ String eventTime(DateTime t) {
 }
 
 /// Where a scan is and what happened to it (contract 3.28). Opened by tapping a row that has
-/// nothing for the technician to fill in: submitted, approved, closed, or out of reads.
+/// nothing for the technician to fill in: submitted, closed, or out of reads.
 class ScanDetailsScreen extends StatefulWidget {
   const ScanDetailsScreen({super.key, required this.scans, required this.scan});
   final ScanRepository scans;
@@ -85,7 +85,7 @@ class _ScanDetailsScreenState extends State<ScanDetailsScreen> {
               ? const Center(child: CircularProgressIndicator())
               : ListView(padding: const EdgeInsets.all(16), children: [
                   Row(children: [
-                    ScanStatusPill(s.resubmitted ? const ScanStatusLook('Resubmitted', Color(0xFFEEF1F4), Brand.navy) : look),
+                    ScanStatusPill(look),
                     const SizedBox(width: 10),
                     if (!h.needsTechnician)
                       const Flexible(child: Text('Nothing for you to do', style: TextStyle(fontSize: 11.5, color: Brand.hint))),
@@ -118,7 +118,7 @@ class _ScanDetailsScreenState extends State<ScanDetailsScreen> {
   }
 }
 
-/// "Now: with Bo Plant04 for review · since 4 Nov 16:01". Amber when the technician has to act.
+/// "Now: Submitted. Nothing more to do. · since 4 Nov 16:01". Amber when the technician has to act.
 class NowLine extends StatelessWidget {
   const NowLine({super.key, required this.history});
   final ScanHistory history;
@@ -148,9 +148,9 @@ class HistoryTimeline extends StatelessWidget {
   final List<HistoryEvent> events;
 
   static Color _dot(String kind) => switch (kind) {
-        'rejected' || 'read_failed' => Brand.error,
-        'approved' => const Color(0xFF3C9F40),
-        'resubmitted' || 'decision_changed' => Brand.warn,
+        'read_failed' => Brand.error,
+        'submitted' => const Color(0xFF3C9F40),
+        'edited' => Brand.warn, // an admin corrected a value
         _ => Brand.navy,
       };
 
@@ -192,8 +192,7 @@ class HistoryTimeline extends StatelessWidget {
       ]);
 }
 
-/// A whole-screen History for the screens that already have their own purpose (Review, the
-/// rejection notice): the same Now line and timeline, opened from a menu.
+/// A whole-screen History for the Review screen, which has its own purpose: the same Now line and timeline, opened from a menu.
 class ScanHistoryScreen extends StatefulWidget {
   const ScanHistoryScreen({super.key, required this.scans, required this.scanId, required this.title});
   final ScanRepository scans;

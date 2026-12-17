@@ -15,7 +15,7 @@ export interface paths {
          * Technician's own scans by tab
          * @description Contract ref 3.1 in the API Contracts doc.
          *
-         *     Needs action = ready_to_review, rejected, failed, retake_required; In progress = uploading, extracting, waiting_for_approval; Approved = approved. All (no tab) leaves out discarded scans; ask for them with review_status=discarded. q searches name, serial and bin. Screens T 14, 26, 47-51, 56, 62-64, 67, 70, 73.
+         *     Needs action = ready_to_review, failed, retake_required; In progress = queued_on_phone, uploading, extracting (both only until it is submitted); Submitted = submitted. All (no tab) leaves out discarded scans; ask for them with review_status=discarded. q searches name, serial and bin. Screens T 14, 26, 47-51, 56, 62-64, 67, 70, 73.
          */
         get: operations["listMyScans"];
         put?: never;
@@ -36,56 +36,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Submit self-review, or fix and resubmit after a rejection
+         * Submit the scan after checking what the AI read
          * @description Contract ref 3.2 in the API Contracts doc.
          *
-         *     Scan must be ready_to_review (draft) or rejected. origin = rejection_fix after a rejection, and resubmit_to_user_id = who rejected. Progress before submit stays on the phone. Audit (review). Screens T 57-61, 69-70, 80.
+         *     Scan must be ready_to_review and not submitted yet. It counts at once: nobody approves it. Progress before submit stays on the phone. Audit (review). Screens T 57-61, 80.
          */
         post: operations["submitRevision"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/business-units/{buId}/review-queue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Review queue with header filters and counts
-         * @description Contract ref 3.3 in the API Contracts doc.
-         *
-         *     One list of scans with the filters of its column headers: status, schema, captured by, and a From/To range on the Date column (whole days of Indian time), sorted by that date (oldest first by default). status waiting means no decision yet and includes scans a technician still has; approved includes scans a technician approved; rejected means sent back to the technician and not resubmitted yet. Without status, waiting. Each item's date is the waiting-since time for a waiting scan and the decision time for a decided one. Counts also feed the BU Admin home cards; approved_this_week counts decisions since Monday 00:00 Indian time. filter is deprecated (the old tab queues); when it is sent the other filters are ignored. Screens BU 03, 05, 08, 10.
-         */
-        get: operations["getReviewQueue"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/scans/{scanId}/review": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * AI value vs technician value
-         * @description Contract ref 3.4 in the API Contracts doc.
-         *
-         *     Admins of the unit, or the technician assigned to it. Screens BU 07, 20, 22; EA 05; T 75.
-         */
-        get: operations["getScanReview"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -101,281 +57,11 @@ export interface paths {
         };
         /**
          * What happened to a scan, and where it is now
-         * @description Contract ref 3.28. Built from the tables of the scan itself (attempts, revisions, decisions, retake links), oldest event first, plus a Now line (who has it, since when, and whether the technician who captured it has to act). The technician who took the scan, admins of the unit, or the technician it is assigned to for review. Titles say "you" for the caller. Screens T Scan details; BU 07 History.
+         * @description Contract ref 3.28. The scan timeline: captured, read by the AI, submitted, edited by an admin, retaken, discarded; oldest first, plus a Now line (where it is, since when, and whether the technician who captured it has to act). The technician who took the scan, or admins of the unit. Titles say "you" for the caller.
          */
         get: operations["getScanHistory"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/scans/{scanId}/decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Approve or reject the current revision
-         * @description Contract ref 3.5 in the API Contracts doc.
-         *
-         *     reject_category required when rejecting (400); with reject_category other, a note is required too (400, O-21 decided 2026-11-16). Resolves an open escalation. An admin deciding a delegated scan marks its assignment removed (admin_decided) and alerts the technician (scan_removed_from_batch). Alerts the scan's technician (scan_approved / scan_rejected). Audit (review). Screens BU 07, 20-21; EA 05-07; T 75-76.
-         */
-        post: operations["decideScan"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/business-units/{buId}/technician-decisions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Decisions made by delegated technicians
-         * @description Contract ref 3.6 in the API Contracts doc.
-         *
-         *     Screen BU 19.
-         */
-        get: operations["listTechnicianDecisions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/decisions/{decisionId}/override": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Override a delegated technician's decision
-         * @description Contract ref 3.7 in the API Contracts doc.
-         *
-         *     Inserts a new decision with overrides_decision_id; the old one stops being current. Works both ways (approval to rejection, rejection to approval). Rejecting needs reject_category, and a note when it is other (400, O-21). Alerts the delegated technician (decision_overridden). Audit (override). Screens BU 22-23; T 77.
-         */
-        post: operations["overrideDecision"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/business-units/{buId}/delegates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Technicians who can take a batch
-         * @description Contract ref 3.8 in the API Contracts doc.
-         *
-         *     Screens BU 06, 09, 11; EA 08.
-         */
-        get: operations["listDelegates"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/business-units/{buId}/review-batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Batches of a unit
-         * @description Contract ref 3.10 in the API Contracts doc.
-         *
-         *     Screen BU 13.
-         */
-        get: operations["listReviewBatches"];
-        put?: never;
-        /**
-         * Delegate 1 to 50 scans as one batch
-         * @description Contract ref 3.9 in the API Contracts doc.
-         *
-         *     The technician's own scans are left out. Alerts the technician (batch_delegated); an EA delegating also alerts the BU Admin (ea_delegated_in_unit). Audit (review). Screens BU 06, 09, 11, 14; EA 08-09, 32-35.
-         */
-        post: operations["createReviewBatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/review-batches/{batchId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * One batch with its scans
-         * @description Contract ref 3.11 in the API Contracts doc.
-         *
-         *     Admins of the unit, or the assigned technician. Screens BU 13; T 74.
-         */
-        get: operations["getReviewBatch"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/review-batches/{batchId}/reassign": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Give a batch to another technician
-         * @description Contract ref 3.12 in the API Contracts doc.
-         *
-         *     Closes open assignments (reassigned) and opens new ones; the new technician's own scans are left out. Alerts (batch_reassigned). Audit (review). Screens BU 15-16.
-         */
-        post: operations["reassignReviewBatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/review-batches/{batchId}/take-back": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Take a batch back
-         * @description Contract ref 3.13 in the API Contracts doc.
-         *
-         *     Open assignments become removed (taken_back); batch taken_back; saves take_back_message. Alerts (batch_taken_back). Audit (review). Screens BU 17-18.
-         */
-        post: operations["takeBackReviewBatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/review-batches/{batchId}/remind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send a reminder to the batch technician
-         * @description Contract ref 3.14 in the API Contracts doc.
-         *
-         *     Sets reminded_at. Alerts (batch_reminder). Screen BU 13.
-         */
-        post: operations["remindReviewBatch"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/review-batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Active batches assigned to me
-         * @description Contract ref 3.15 in the API Contracts doc.
-         *
-         *     Active batches given to the caller, plus any batch (also completed) where the BU Admin changed one of the caller's decisions and the caller has not read that decision_overridden notification yet (T 77 stays reachable). Screens T 14, T 74.
-         */
-        get: operations["listMyReviewBatches"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/escalations": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Escalated scans across units
-         * @description Contract ref 3.16 in the API Contracts doc.
-         *
-         *     Created by the scheduled job once a scan has waited 24 h. Screens EA 04, 29-31.
-         */
-        get: operations["listEscalations"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/business-units/{buId}/escalations/remind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Remind a unit's BU Admin about escalated scans
-         * @description Contract ref 3.17 in the API Contracts doc.
-         *
-         *     Sets reminded_at on the unit's open escalations and alerts its BU Admin (escalation_reminder). Audit (escalation). Screens EA 36-37.
-         */
-        post: operations["remindBuAdmin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -390,12 +76,122 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Scans across all units
+         * Scans of every unit (Enterprise Admin) or of the units a BU Admin runs
          * @description Contract ref 3.18 in the API Contracts doc.
          *
-         *     Screens EA 20, 38-50, 68.
+         *     Sorted by capture time, newest first by default. review_status not_submitted means the technician has not submitted the scan yet (its review_status is null).
          */
-        get: operations["listAllScans"];
+        get: operations["listScans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scans/{scanId}/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One scan for an admin - photos, what the AI read, and the current values
+         * @description Contract ref 3.4 in the API Contracts doc.
+         *
+         *     A BU Admin of the unit, or the Enterprise Admin. Photo links are signed for 15 minutes.
+         */
+        get: operations["getScanRecord"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scans/{scanId}/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct a submitted scan's values
+         * @description Contract ref 3.5 in the API Contracts doc.
+         *
+         *     A BU Admin of the unit, or the Enterprise Admin. Saves a new revision (origin admin_edit); earlier revisions are never changed. Only the fields sent change. revision_no is the one the admin was looking at: 409 when someone saved a newer one since. Audit (review).
+         */
+        post: operations["editScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/business-units/{buId}/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many submitted scans there are of each value of a type's count field
+         * @description Contract ref 3.29 in the API Contracts doc.
+         *
+         *     One type of one unit at a time: its submitted scans, grouped by the current value of its count field (is_primary_key), the biggest count first. Values match ignoring case and spaces; for a number field 17 and 17.0 are the same too. Scans not submitted, closed or discarded are never counted.
+         */
+        get: operations["getInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/business-units/{buId}/inventory/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The scans behind one count, newest first
+         * @description Contract ref 3.30 in the API Contracts doc.
+         *
+         *     Send the same type, location and dates as 3.29, so the list has as many scans as the count said.
+         */
+        get: operations["listInventoryScans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/equipment-types/{typeId}/count-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Values already used in a type's count field, to choose from while typing
+         * @description Contract ref 3.31 in the API Contracts doc.
+         *
+         *     From submitted scans of the type, most used first, one entry per value however it was written. Empty for a type without a count field. Anyone with a role in the type's unit, and the Enterprise Admin.
+         */
+        get: operations["listCountValues"];
         put?: never;
         post?: never;
         delete?: never;
@@ -415,7 +211,7 @@ export interface paths {
          * My alerts (bell panel; also emailed, no push)
          * @description Contract ref 3.19 in the API Contracts doc.
          *
-         *     Screens EA 24; BU 04; T 68, 77.
+         *     Screens EA 24; BU 04.
          */
         get: operations["listNotifications"];
         put?: never;
@@ -546,23 +342,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @enum {string} */
-        RejectCategory: "image_unclear" | "data_correction_needed" | "wrong_equipment_type" | "other";
         MyScan: {
             scan_id: components["schemas"]["Uuid"];
             record_no: string;
             equipment_type_name: string | null;
             location_path: string;
             processing_status: string;
-            review_status: string;
+            review_status: components["schemas"]["ReviewStatus"];
             attempts_used: number;
-            reject_category: string | null;
-            /** @description A rejected scan the technician fixed and sent back (Resubmitted, screen T 70). */
-            resubmitted: boolean;
             /** Format: uuid */
             retake_of_scan_id: string | null;
-            /** @description Who rejected it, who a fix goes back to, or who rejected the scan a retake replaces (screens T 70, 73). */
-            reviewer_name: string | null;
             updated_at: components["schemas"]["Timestamp"];
             /** @description When the technician took the photo; set once, never changes (row "Scanned 13 Nov 10:30:42"). */
             captured_at: components["schemas"]["Timestamp"];
@@ -592,13 +381,14 @@ export interface components {
             revision_id: components["schemas"]["Uuid"];
             revision_no: number;
             /** @enum {string} */
-            origin: "technician_review" | "rejection_fix";
+            origin: "technician_review";
             empty_required_fields: string[];
-            review_status: string;
+            /** @enum {string} */
+            review_status: "submitted" | "closed" | "discarded";
         };
         HistoryEvent: {
             /** @enum {string} */
-            kind: "captured" | "read" | "read_failed" | "submitted" | "resubmitted" | "rejected" | "approved" | "decision_changed" | "replaces" | "replaced_by";
+            kind: "captured" | "read" | "read_failed" | "submitted" | "edited" | "discarded" | "replaces" | "replaced_by";
             at: components["schemas"]["Timestamp"];
             title: string;
             detail: string | null;
@@ -613,229 +403,147 @@ export interface components {
                 needs_technician: boolean;
             };
         };
-        QueueItem: {
-            scan_id: components["schemas"]["Uuid"];
-            record_no: string;
-            equipment_type_name: string;
-            captured_by_name: string;
-            location_path: string;
-            flag_count: number;
-            corrected_count: number;
-            unreadable_count: number;
-            waiting_since: components["schemas"]["Timestamp"];
-            /** @description The open batch a technician has this scan in; null when nobody has it. */
-            batch_id: components["schemas"]["Uuid"] | null;
-            batch_no: string | null;
-            assigned_to_name: string | null;
-            revision_no: number;
-            /** @description The technician fixed it after a rejection and sent it back. */
-            resubmitted: boolean;
-            /** @description Who approved the scan (the BU Admin, or the technician it was delegated to). Null until it is approved. */
-            approved_by_name: string | null;
-            /**
-             * @description waiting = no decision yet (also while a technician has it); approved; rejected = sent back, not resubmitted yet. closed only on the deprecated filter queues.
-             * @enum {string}
-             */
-            status: "waiting" | "approved" | "rejected" | "closed";
-            /** @description When the scan was captured by the technician. This is what the Date column shows and what from, to and sort use. */
-            date: components["schemas"]["Timestamp"];
-            /** @description Who approved or rejected the scan (the BU Admin, an EA, or the technician it was delegated to). Null while waiting. */
-            decided_by_name: string | null;
-        };
-        ReviewQueue: {
-            counts: components["schemas"]["QueueCounts"];
-            items: components["schemas"]["QueueItem"][];
-            page: components["schemas"]["PageInfo"];
-        };
-        QueueCounts: {
-            waiting: number;
-            over_1d: number;
-            over_1w: number;
-            delegated: number;
-            decided_by_technicians: number;
-            /** @description Scans of the unit whose current decision is approved and was made since Monday 00:00 UTC (review_decision.decided_at). Feeds the BU Admin home card. */
-            approved_this_week: number;
-        };
-        ReviewField: {
-            field_key: string;
-            label: string;
-            ai_value: string | null;
-            confidence: number | null;
-            flag_reasons: string[];
-            technician_value: string | null;
-            verification_state: string;
-            unreadable_reason: string | null;
-            note: string | null;
-        };
-        Decision: {
-            decision_id: components["schemas"]["Uuid"];
-            revision_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reject_category: string | null;
-            note: string | null;
-            decided_by_name: string;
-            /** @enum {string} */
-            decider_role: "bu_admin" | "enterprise_admin" | "delegated_technician";
-            is_current: boolean;
-            /** Format: uuid */
-            overrides_decision_id: string | null;
-            decided_at: components["schemas"]["Timestamp"];
-        };
-        ScanReview: {
-            scan_id: components["schemas"]["Uuid"];
-            record_no: string;
-            equipment_type_name: string;
-            location_path: string;
-            captured_by_name: string;
-            photos: Record<string, never>[];
-            current_revision: components["schemas"]["Revision"];
-            fields: components["schemas"]["ReviewField"][];
-            decisions: components["schemas"]["Decision"][];
-        };
-        DecisionInput: {
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reject_category?: components["schemas"]["RejectCategory"];
-            note?: string | null;
-        };
-        TechnicianDecision: {
-            decision_id: components["schemas"]["Uuid"];
-            scan_id: components["schemas"]["Uuid"];
-            record_no: string;
-            equipment_type_name: string;
-            decided_by_name: string;
-            decision: string;
-            reject_category: string | null;
-            decided_at: components["schemas"]["Timestamp"];
-            overridden: boolean;
-            /** @description The batch the technician decided the scan in. */
-            batch_id: components["schemas"]["Uuid"] | null;
-            batch_no: string | null;
-        };
-        Delegate: {
-            user_id: components["schemas"]["Uuid"];
-            full_name: string;
-            open_review_count: number;
-            own_scans_in_selection: number;
-        };
-        Excluded: {
-            scan_id: components["schemas"]["Uuid"];
-            /** @enum {string} */
-            reason: "own_scan";
-        };
-        Batch: {
-            batch_id: components["schemas"]["Uuid"];
-            batch_no: string;
-            assigned_to_name: string;
-            created_by_name: string;
-            scan_count: number;
-            decided_count: number;
-            /** @description Scans still assigned (not decided, not removed). What is left to review. */
-            open_count: number;
-            /** @description Decisions the assigned technician made in this batch that the BU Admin changed. */
-            overridden_count: number;
-            /** @description Of overridden_count, the ones whose decision_overridden notification the assigned technician has not read. Always 0 for other callers. */
-            overridden_unseen_count: number;
-            created_at: components["schemas"]["Timestamp"];
-            /** Format: date-time */
-            reminded_at: string | null;
-            /** @enum {string} */
-            status: "active" | "completed" | "taken_back";
-        };
-        Assignment: {
-            scan_id: components["schemas"]["Uuid"];
-            record_no: string;
-            /** @enum {string} */
-            status: "assigned" | "decided" | "removed";
-            /** @enum {string|null} */
-            removed_reason: "taken_back" | "reassigned" | "admin_decided" | "user_removed" | null;
-            equipment_type_name: string;
-            captured_by_name: string;
-            /** @description The location as captured, e.g. "Plant 04 › Building C › Bin 02". */
-            location_path: string;
-            /** @description Flagged fields in the scan's current revision. */
-            flag_count: number;
-            submitted_at: components["schemas"]["Timestamp"];
-            /** @description Signed link to photo 1, valid 15 minutes; null without photo storage. */
-            thumbnail_url: string | null;
-            /** @description The assigned technician's own decision on this scan in this batch (T 74 "you approved", T 77). Null when there is none, and always null for callers other than the assigned technician. */
-            my_decision: components["schemas"]["BatchDecision"] | null;
-            /** @description Where the scan stands now (its current decision), for a unit's admins. Null while undecided, and always null for the assigned technician. */
-            outcome?: components["schemas"]["Outcome"] | null;
-        };
-        /** @description The current decision on a scan in a batch, as a unit's admin sees it. */
-        Outcome: {
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reject_category: string | null;
-            decided_by_name: string;
-            decided_at: components["schemas"]["Timestamp"];
-            /** @description An admin replaced the technician's decision. */
-            overridden: boolean;
-        };
-        BatchDecision: {
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reject_category: components["schemas"]["RejectCategory"] | null;
-            decided_at: components["schemas"]["Timestamp"];
-            /** @description Set when the BU Admin changed this decision (contract 3.7). */
-            override: components["schemas"]["DecisionOverride"] | null;
-        };
-        DecisionOverride: {
-            /** @enum {string} */
-            decision: "approved" | "rejected";
-            reject_category: components["schemas"]["RejectCategory"] | null;
-            note: string | null;
-            decided_by_name: string;
-            decided_at: components["schemas"]["Timestamp"];
-            /** @description The technician's decision_overridden notification; "Got it" marks it read (3.21). */
-            notification_id: components["schemas"]["Uuid"] | null;
-            /** @description That notification has been read. */
-            seen: boolean;
-        };
-        Escalation: {
-            escalation_id: components["schemas"]["Uuid"];
+        /**
+         * @description Null until the technician submits the scan. closed = replaced by a retake; discarded = thrown away before submitting.
+         * @enum {string|null}
+         */
+        ReviewStatus: "submitted" | "closed" | "discarded" | null;
+        ScanRow: {
             scan_id: components["schemas"]["Uuid"];
             record_no: string;
             bu_id: components["schemas"]["Uuid"];
             bu_name: string;
-            /** @description From scan.equipment_type_id. */
-            equipment_type_name: string;
-            /** @description From scan.technician_id. */
-            captured_by_name: string;
-            /** @enum {string} */
-            reason: "not_approved_24h" | "no_bu_admin";
-            escalated_at: components["schemas"]["Timestamp"];
-            /** Format: date-time */
-            reminded_at: string | null;
-            batch_no: string | null;
-        };
-        ScanRow: {
-            scan_id: components["schemas"]["Uuid"];
-            record_no: string;
-            bu_name: string;
             equipment_type_name: string | null;
             captured_by_name: string;
             location_path: string;
-            review_status: string;
+            processing_status: string;
+            review_status: components["schemas"]["ReviewStatus"];
             captured_at: components["schemas"]["Timestamp"];
-            /** @description Decider of the current review_decision; null while undecided. */
-            reviewed_by: null | {
-                name: string;
-                /** @description Decider of the decision this one overrode (overrides_decision_id). */
-                overrode_name: string | null;
-            };
-            /** @description The open review_assignment and its review_batch; null when not delegated. */
-            assignment: null | {
-                batch_no: string;
-                assigned_to_name: string;
-            };
             /**
-             * @description Reason of the scan's open escalation; null when not escalated.
-             * @enum {string|null}
+             * Format: date-time
+             * @description When the technician submitted it; null until then.
              */
-            escalation_reason: "not_approved_24h" | "no_bu_admin" | null;
+            submitted_at: string | null;
+            /** @description The admin whose edit is the current revision; null when nobody edited it. */
+            edited_by_name: string | null;
+            /** Format: date-time */
+            edited_at: string | null;
+        };
+        RecordField: {
+            field_key: string;
+            label: string;
+            /** @enum {string} */
+            data_type: "text" | "number" | "date" | "dropdown" | "boolean";
+            /** @description The choices of a dropdown field. */
+            options: string[] | null;
+            is_required: boolean;
+            /** @description The field Inventory counts scans by; it can not be emptied. */
+            is_primary_key: boolean;
+            ai_value: string | null;
+            confidence: number | null;
+            flag_reasons: string[];
+            /** @description The current value (the latest revision); null before the first submit. */
+            value: string | null;
+            verification_state: string | null;
+            unreadable_reason: string | null;
+            note: string | null;
+        };
+        ScanRecord: {
+            scan_id: components["schemas"]["Uuid"];
+            record_no: string;
+            bu_id: components["schemas"]["Uuid"];
+            /** Format: uuid */
+            equipment_type_id: string | null;
+            equipment_type_name: string | null;
+            location_path: string;
+            captured_by_name: string;
+            captured_at: components["schemas"]["Timestamp"];
+            processing_status: string;
+            review_status: components["schemas"]["ReviewStatus"];
+            /** @description The current revision; send it back with an edit. Null before the first submit. */
+            revision_no: number | null;
+            photos: Record<string, never>[];
+            fields: components["schemas"]["RecordField"][];
+        };
+        Inventory: {
+            /** @description The unit's published types that have a count field, the most recently published first. */
+            types: components["schemas"]["CountedType"][];
+            /**
+             * Format: uuid
+             * @description The type counted here. Null when no type of the unit has a count field.
+             */
+            equipment_type_id: string | null;
+            /** @description The type's first three other fields, shown beside each count. */
+            columns: {
+                field_key: string;
+                label: string;
+            }[];
+            /** @description How many different values match the filters, over every page. */
+            values_total: number;
+            /** @description How many scans those values have together. */
+            scans_total: number;
+            /** @description Scans of the type at this location and in these days that the technician has not submitted yet. They are not counted; q does not apply. */
+            not_submitted: number;
+            items: components["schemas"]["InventoryRow"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        CountedType: {
+            equipment_type_id: components["schemas"]["Uuid"];
+            name: string;
+            /** @description What the type's scans are counted by, e.g. Batch number. */
+            count_field_label: string;
+        };
+        InventoryRow: {
+            /** @description The spelling most of its scans use. */
+            value: string;
+            /** @description Other spellings counted together with it. */
+            also_written: string[];
+            count: number;
+            /** @description The value of each of columns (by field_key) on the latest of its scans. */
+            details: {
+                [key: string]: string | null;
+            };
+            /** @description field_key of each column on which its scans disagree. */
+            varies: string[];
+            /** @description Where they were scanned, the most first. */
+            places: {
+                location_path: string;
+                count: number;
+            }[];
+            last_scanned_at: components["schemas"]["Timestamp"];
+        };
+        CountedScan: {
+            scan_id: components["schemas"]["Uuid"];
+            record_no: string;
+            /** @description The count field as written on this scan. */
+            value: string;
+            location_path: string;
+            captured_by_name: string;
+            captured_at: components["schemas"]["Timestamp"];
+        };
+        CountValue: {
+            value: string;
+            /** @description How many submitted scans have it. */
+            count: number;
+        };
+        FieldEdit: {
+            field_key: string;
+            /** @description The new value. Null or blank clears the field. */
+            value: string | null;
+        };
+        EditInput: {
+            /** @description The revision the admin was looking at. */
+            revision_no: number;
+            fields: components["schemas"]["FieldEdit"][];
+        };
+        Edited: {
+            revision_id: components["schemas"]["Uuid"];
+            revision_no: number;
+            /** @enum {string} */
+            origin: "admin_edit";
+            empty_required_fields: string[];
+            /** @enum {string} */
+            review_status: "submitted" | "closed" | "discarded";
         };
         Notification: {
             notification_id: components["schemas"]["Uuid"];
@@ -857,14 +565,17 @@ export interface components {
             emailed_at: string | null;
         };
         /** @enum {string} */
-        NotificationKind: "scan_waiting_1d" | "scan_waiting_1w" | "scans_escalated" | "unit_no_bu_admin" | "escalation_reminder" | "batch_delegated" | "batch_no_progress" | "batch_reminder" | "batch_reassigned" | "batch_taken_back" | "scan_removed_from_batch" | "scan_approved" | "scan_rejected" | "decision_overridden" | "ea_delegated_in_unit" | "invite_expired" | "export_ready";
+        NotificationKind: "unit_no_bu_admin" | "invite_expired" | "export_ready";
         AuditEntry: {
             occurred_at: components["schemas"]["Timestamp"];
             /** @enum {string} */
             actor_type: "user" | "system";
             actor_name?: string | null;
             bu_name?: string | null;
-            /** @enum {string} */
+            /**
+             * @description override and escalation only appear on entries written before Dec 2026.
+             * @enum {string}
+             */
             category: "sign_in" | "users" | "locations" | "equipment_types" | "review" | "override" | "escalation" | "export" | "retention";
             /** @description Readable sentence written with the row (audit_log.summary), shown as "What happened". */
             summary: string;
@@ -967,8 +678,6 @@ export interface components {
     };
     parameters: {
         ScanId: components["schemas"]["Uuid"];
-        DecisionId: components["schemas"]["Uuid"];
-        BatchId: components["schemas"]["Uuid"];
         NotificationId: components["schemas"]["Uuid"];
         /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
         FromDay: string;
@@ -994,7 +703,7 @@ export interface operations {
         parameters: {
             query?: {
                 bu_id?: components["schemas"]["Uuid"];
-                tab?: "all" | "needs_action" | "in_progress" | "approved";
+                tab?: "all" | "needs_action" | "in_progress" | "submitted";
                 review_status?: string;
                 equipment_type_id?: components["schemas"]["Uuid"];
                 from?: string;
@@ -1044,7 +753,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Revision created; waiting_for_approval */
+            /** @description Revision created; the scan is submitted */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -1065,7 +774,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Wrong state, a flagged field has no verdict, or a required field is empty without submit_anyway. Problem types: /problems/invalid-state, /problems/flags-not-reviewed, /problems/required-fields-empty. */
+            /** @description Wrong state, a flagged field has no verdict, a required field is empty without submit_anyway, or the field scans are counted by (is_primary_key) has no value, which submit_anyway does not get past. Problem types: /problems/invalid-state, /problems/flags-not-reviewed, /problems/required-fields-empty, /problems/count-field-empty. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1074,86 +783,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-        };
-    };
-    getReviewQueue: {
-        parameters: {
-            query?: {
-                /** @description One or more of waiting, approved, rejected. Default waiting. */
-                status?: ("waiting" | "approved" | "rejected")[];
-                /** @description Only scans of these schemas (equipment types). */
-                equipment_type_id?: components["schemas"]["Uuid"][];
-                /** @description Only scans captured by these technicians. */
-                captured_by?: components["schemas"]["Uuid"][];
-                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
-                from?: components["parameters"]["FromDay"];
-                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
-                to?: components["parameters"]["ToDay"];
-                /** @description Only scans decided from this day on (YYYY-MM-DD, Indian time), whatever day they were captured. Home's "approved this week" link uses it. */
-                decided_from?: string;
-                /** @description Find scans by Scan ID. Only the digits typed count, so "100 000 039 6" and "1000000396" find the same scan, and part of an ID matches. A search with no digits finds nothing. */
-                q?: string;
-                /** @description Order of the Date column. Left out, the list is oldest first with the scans a technician holds after the others; oldest_first or newest_first sorts by date alone. */
-                sort?: "oldest_first" | "newest_first";
-                /** @deprecated */
-                filter?: "waiting" | "over_1d" | "over_1w" | "delegated" | "decided_by_technicians" | "approved_this_week";
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReviewQueue"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    getScanReview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scanId: components["parameters"]["ScanId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScanReview"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Own scan, or no right to review it. Problem types: /problems/own-scan, /problems/forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            404: components["responses"]["NotFound"];
         };
     };
     getScanHistory: {
@@ -1181,523 +810,25 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    decideScan: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated UUID that makes a retried request safe. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                scanId: components["parameters"]["ScanId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecisionInput"];
-            };
-        };
-        responses: {
-            /** @description Decision recorded */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        decision_id: components["schemas"]["Uuid"];
-                        review_status: string;
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            /** @description Own scan, or not assigned to you. Problem types: /problems/own-scan, /problems/forbidden. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            404: components["responses"]["NotFound"];
-            /** @description Someone decided first, or scan not waiting for approval. Problem types: /problems/already-decided, /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listTechnicianDecisions: {
+    listScans: {
         parameters: {
             query?: {
-                decision?: "approved" | "rejected";
-                /** @description Only decisions by these technicians. */
-                decided_by?: components["schemas"]["Uuid"][];
-                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
-                from?: components["parameters"]["FromDay"];
-                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
-                to?: components["parameters"]["ToDay"];
-                /** @description Order of the Date column. Each list has its own default. */
-                sort?: components["parameters"]["SortByDate"];
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["TechnicianDecision"][];
-                        page: components["schemas"]["PageInfo"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    overrideDecision: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated UUID that makes a retried request safe. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                decisionId: components["parameters"]["DecisionId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecisionInput"];
-            };
-        };
-        responses: {
-            /** @description New decision recorded */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        decision_id: components["schemas"]["Uuid"];
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Decision is not current, or not made by a delegated technician. Problem types: /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listDelegates: {
-        parameters: {
-            query?: {
-                scan_ids?: components["schemas"]["Uuid"][];
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["Delegate"][];
-                        page: components["schemas"]["PageInfo"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    listReviewBatches: {
-        parameters: {
-            query?: {
-                status?: "active" | "completed" | "taken_back";
-                /** @description Only batches given to these technicians. */
-                assigned_to?: components["schemas"]["Uuid"][];
-                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
-                from?: components["parameters"]["FromDay"];
-                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
-                to?: components["parameters"]["ToDay"];
-                /** @description Order of the Date column. Each list has its own default. */
-                sort?: components["parameters"]["SortByDate"];
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["Batch"][];
-                        page: components["schemas"]["PageInfo"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createReviewBatch: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Client-generated UUID that makes a retried request safe. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    assigned_to: components["schemas"]["Uuid"];
-                    scan_ids: components["schemas"]["Uuid"][];
-                };
-            };
-        };
-        responses: {
-            /** @description Batch created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        batch_id: components["schemas"]["Uuid"];
-                        batch_no: string;
-                        assigned_scan_ids: components["schemas"]["Uuid"][];
-                        excluded: components["schemas"]["Excluded"][];
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            /** @description A scan is not waiting for approval or is already in an open batch. Problem types: /problems/already-assigned, /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    getReviewBatch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                batchId: components["parameters"]["BatchId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        batch: components["schemas"]["Batch"];
-                        assignments: components["schemas"]["Assignment"][];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    reassignReviewBatch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                batchId: components["parameters"]["BatchId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    assigned_to: components["schemas"]["Uuid"];
-                };
-            };
-        };
-        responses: {
-            /** @description Reassigned */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        batch_id: components["schemas"]["Uuid"];
-                        assigned_to: components["schemas"]["Uuid"];
-                        excluded: components["schemas"]["Excluded"][];
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Batch not active. Problem types: /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    takeBackReviewBatch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                batchId: components["parameters"]["BatchId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    message?: string | null;
-                };
-            };
-        };
-        responses: {
-            /** @description Taken back */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Batch not active. Problem types: /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    remindReviewBatch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                batchId: components["parameters"]["BatchId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Reminded */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        reminded_at: components["schemas"]["Timestamp"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Batch not active. Problem types: /problems/invalid-state. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listMyReviewBatches: {
-        parameters: {
-            query?: {
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["Batch"][];
-                        page: components["schemas"]["PageInfo"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    listEscalations: {
-        parameters: {
-            query?: {
+                /** @description One unit. 403 when a BU Admin asks for a unit they do not run. */
                 bu_id?: components["schemas"]["Uuid"];
-                reason?: "not_approved_24h" | "no_bu_admin";
-                open?: boolean;
-                /** @description Opaque cursor from the previous page's next_cursor. */
-                cursor?: components["parameters"]["Cursor"];
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["Escalation"][];
-                        page: components["schemas"]["PageInfo"];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    remindBuAdmin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
-                buId: components["parameters"]["BuId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Reminded */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        reminded_count: number;
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Unit has no BU Admin. Problem types: /problems/no-bu-admin. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listAllScans: {
-        parameters: {
-            query?: {
-                bu_id?: components["schemas"]["Uuid"];
-                review_status?: string;
-                delegated?: boolean;
-                /** @description Searches record_no, equipment type name, serial and technician name (as in 3.1). */
+                /** @description One or more statuses. Left out, every status. */
+                review_status?: ("not_submitted" | "submitted" | "closed" | "discarded")[];
+                /** @description Only scans of these equipment types. */
+                equipment_type_id?: components["schemas"]["Uuid"][];
+                /** @description Only scans captured by these technicians. */
+                captured_by?: components["schemas"]["Uuid"][];
+                /** @description Searches the scan ID (with or without its spaces), the equipment type, the technician and the current values. */
                 q?: string;
-                from?: string;
-                to?: string;
+                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
+                from?: components["parameters"]["FromDay"];
+                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
+                to?: components["parameters"]["ToDay"];
+                /** @description Order of the Date column. Each list has its own default. */
+                sort?: components["parameters"]["SortByDate"];
                 /** @description Opaque cursor from the previous page's next_cursor. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -1720,8 +851,192 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getScanRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanRecord"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    editScan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated UUID that makes a retried request safe. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                scanId: components["parameters"]["ScanId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditInput"];
+            };
+        };
+        responses: {
+            /** @description Saved as a new revision */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edited"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Not a submitted scan, changed by someone else since, or the field scans are counted by was emptied. Problem types: /problems/invalid-state, /problems/count-field-empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getInventory: {
+        parameters: {
+            query?: {
+                /** @description One of types. Left out, the unit's most recently published type with a count field. */
+                equipment_type_id?: components["schemas"]["Uuid"];
+                /** @description Only scans at this location or any place inside it. */
+                location_node_id?: components["schemas"]["Uuid"];
+                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
+                from?: components["parameters"]["FromDay"];
+                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
+                to?: components["parameters"]["ToDay"];
+                /** @description Only values that contain this, or whose shown columns do on any of their scans. */
+                q?: string;
+                /** @description Opaque cursor from the previous page's next_cursor. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
+                buId: components["parameters"]["BuId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listInventoryScans: {
+        parameters: {
+            query: {
+                /** @description The value counted, in any spelling. */
+                value: string;
+                /** @description One of types. Left out, the unit's most recently published type with a count field. */
+                equipment_type_id?: components["schemas"]["Uuid"];
+                /** @description Only scans at this location or any place inside it. */
+                location_node_id?: components["schemas"]["Uuid"];
+                /** @description First day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). */
+                from?: components["parameters"]["FromDay"];
+                /** @description Last day of the Date column filter, YYYY-MM-DD, included. Whole days of Indian time (IST). 400 when before from. */
+                to?: components["parameters"]["ToDay"];
+                /** @description Opaque cursor from the previous page's next_cursor. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description Business unit ID. Caller needs an active role in this unit (enterprise_admin: any unit). */
+                buId: components["parameters"]["BuId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CountedScan"][];
+                        page: components["schemas"]["PageInfo"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCountValues: {
+        parameters: {
+            query?: {
+                /** @description What was typed so far; matches anywhere in the value, ignoring case and spaces. */
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                typeId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CountValue"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listNotifications: {

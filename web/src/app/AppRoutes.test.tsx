@@ -12,12 +12,6 @@ vi.mock('../api/me', () => ({
   useMe: vi.fn(),
   useSwitchUnit: () => ({ mutate, isPending: false }),
 }))
-vi.mock('../api/review', () => ({
-  useQueueCounts: () => ({ data: undefined, isPending: true }),
-  useReviewQueue: () => ({ items: [], isPending: true, hasNextPage: false }),
-  useBatches: () => ({ data: [] }),
-  useTechnicianDecisions: () => ({ data: [], isPending: false }),
-}))
 vi.mock('../api/invites', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useInvites: () => ({ data: [] }),
@@ -83,14 +77,7 @@ describe('Enterprise Admin', () => {
     renderAt('/')
 
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
-    for (const label of [
-      'Overview',
-      'BU Admins',
-      'Locations',
-      'Scans',
-      'Escalated scans',
-      'Audit log',
-    ]) {
+    for (const label of ['Overview', 'BU Admins', 'Locations', 'Scans', 'Inventory', 'Audit log']) {
       expect(menu().getByRole('link', { name: label })).toBeInTheDocument()
     }
     expect(menu().queryByRole('link', { name: 'Technicians' })).not.toBeInTheDocument()
@@ -113,21 +100,21 @@ describe('BU Admin', () => {
     ).toBeInTheDocument()
     for (const label of [
       'Home',
-      'Review queue',
-      'Delegations',
+      'Scans',
+      'Inventory',
       'Equipment types',
       'Technicians',
       'Audit log',
     ]) {
       expect(menu().getByRole('link', { name: label })).toBeInTheDocument()
     }
-    expect(menu().queryByRole('link', { name: 'Escalated scans' })).not.toBeInTheDocument()
+    expect(menu().queryByRole('link', { name: 'Locations' })).not.toBeInTheDocument()
     expect(screen.getByText('Business unit · 2')).toBeInTheDocument()
   })
 
   it('GIVEN a BU Admin WHEN they open an EA page THEN they are sent to their Home', () => {
     signedInAs(me([p04], 'p04'))
-    renderAt('/escalations')
+    renderAt('/locations')
     expect(
       screen.getByRole('heading', { name: /^Good (morning|afternoon|evening), R\.$/ }),
     ).toBeInTheDocument()

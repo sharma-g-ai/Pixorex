@@ -24,19 +24,24 @@ class PhotoSourceException implements Exception {
 
 /// The phone's back camera through the `camera` plugin, plus `image_picker`.
 class DevicePhotoSource implements PhotoSource {
-  DevicePhotoSource({ImagePicker? picker}) : _picker = picker ?? ImagePicker() {
+  DevicePhotoSource({ImagePicker? picker, this.cameras = availableCameras}) : _picker = picker ?? ImagePicker() {
     // Android takes the camera away while another screen is in front (the gallery, the
     // phone's camera app, the lock screen); the preview then stays black. Let it go when
     // the app is hidden and start it again on return, as the camera plugin asks.
-    _life = AppLifecycleListener(onInactive: _release, onResume: _restart);
+    _life = AppLifecycleListener(onInactive: _release, onHide: () => _left = true, onResume: _restart);
   }
   final ImagePicker _picker;
+  final Future<List<CameraDescription>> Function() cameras;
   final _ready = ValueNotifier<CameraController?>(null);
   final _problem = ValueNotifier<String?>(null);
   Future<void>? _starting;
   late final AppLifecycleListener _life;
   bool _wanted = false;
   bool _closed = false;
+
+  /// The app went to the background. Android's permission dialog doesn't count: trying again
+  /// right after "Don't allow" would ask twice.
+  bool _left = false;
 
   void _release() {
     final c = _ready.value;
@@ -47,14 +52,20 @@ class DevicePhotoSource implements PhotoSource {
   }
 
   void _restart() {
+    // Back from Settings, the camera may be allowed now: a failed start is tried again.
+    if (_left && _problem.value != null) {
+      _problem.value = null;
+      _starting = null;
+    }
+    _left = false;
     if (_wanted && !_closed && _ready.value == null) _start();
   }
 
   Future<void> _start() => _starting ??= () async {
         try {
-          final cameras = await availableCameras();
-          final back = cameras.where((c) => c.lensDirection == CameraLensDirection.back).firstOrNull ??
-              cameras.firstOrNull;
+          final found = await cameras();
+          final back = found.where((c) => c.lensDirection == CameraLensDirection.back).firstOrNull ??
+              found.firstOrNull;
           if (back == null) {
             _problem.value = 'No camera found. Use Gallery instead.';
             return;
@@ -103,6 +114,8 @@ class DevicePhotoSource implements PhotoSource {
   @override
   Future<Uint8List?> shutter() async {
     final c = _ready.value;
+    final problem = _problem.value;
+    if (c == null && problem != null) throw PhotoSourceException(problem);
     if (c == null || c.value.isTakingPicture) return null;
     try {
       return await (await c.takePicture()).readAsBytes();

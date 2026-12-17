@@ -35,12 +35,7 @@ export function RemoveTechnicianDialog({
         <li>
           {name} is signed out of the app for {unitName} straight away.
         </li>
-        {technician.active_batch_no && (
-          <li>
-            Their delegated batch ({technician.active_batch_no}) comes back to your review queue.
-          </li>
-        )}
-        <li>Scans they already captured and decisions they made stay, with their name.</li>
+        <li>Scans they already captured stay, with their name.</li>
         <li>Recorded in the audit log.</li>
       </ul>
     </ConfirmDialog>

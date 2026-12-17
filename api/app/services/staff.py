@@ -44,7 +44,6 @@ class Technician(BaseModel):
     sign_in_locked_until: datetime | None
     units: list[UnitRef]
     scans_this_month: int
-    active_batch_no: str | None
     last_active_at: datetime | None
 
 
@@ -80,13 +79,12 @@ async def _detach(
     session: Session, user_id: UUID, bu_ids: list[UUID], role: str, keycloak: KeycloakAdmin
 ) -> None:
     """Shared removal rules: roles end (history kept), sessions in those units are revoked,
-    open review assignments return to the queue, and with no role left the account is
-    removed, every session revoked, and Keycloak login disabled (contracts 1.17, 1.19)."""
+    and with no role left the account is removed, every session revoked, and Keycloak login
+    disabled (contracts 1.17, 1.19)."""
     caller, conn = session.caller, session.conn
     removed = await users.remove_roles(conn, user_id, bu_ids, role)
     for bu_id in removed:
         await users.revoke_sessions(conn, user_id, bu_id)
-        await staff.release_assignments(conn, user_id=user_id, bu_id=bu_id, reason="user_removed")
         await audit.record(
             conn,
             tenant_id=caller.tenant_id,

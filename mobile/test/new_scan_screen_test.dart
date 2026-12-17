@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:pixorex_mobile/features/scan/capture_models.dart';
 import 'package:pixorex_mobile/features/scan/new_scan_screen.dart';
 import 'package:pixorex_mobile/features/scan/scan_repository.dart';
 
@@ -31,9 +30,8 @@ Future<Rig> signedIn(Future<http.Response> Function(http.BaseRequest) api) async
 
 Future<List<String>> pumpNewScan(
   WidgetTester t,
-  Future<http.Response> Function(http.BaseRequest) api, {
-  EquipmentType? initialType,
-}) async {
+  Future<http.Response> Function(http.BaseRequest) api,
+) async {
   final shutters = <String>[];
   final rig = await signedIn(api);
   await t.pumpWidget(MaterialApp(
@@ -41,7 +39,6 @@ Future<List<String>> pumpNewScan(
       scans: ScanRepository(rig.api),
       buId: 'b1',
       unitName: 'PPG Plant 04 — Coatings',
-      initialType: initialType,
       onShutter: () => shutters.add('shutter'),
       onGallery: () => shutters.add('gallery'),
     ),
@@ -105,7 +102,7 @@ void main() {
         return json({});
       });
       expect(find.textContaining('PPG Plant 04 — Coatings', findRichText: true), findsOneWidget);
-      expect(find.text('Equipment type is picked from the label automatically'), findsOneWidget);
+      expect(find.textContaining('Equipment type'), findsNothing); // no type note or picker
       expect(find.text('Select equipment type'), findsNothing);
       expect(find.text('Fill the screen with the label'), findsOneWidget);
       expect(calls.where((c) => c.endsWith('/equipment-types')), isEmpty); // nothing to load first
@@ -113,12 +110,6 @@ void main() {
       await t.tap(find.byKey(const Key('shutter')));
       await t.tap(find.text('Gallery'));
       expect(taken, ['shutter', 'gallery']);
-    });
-
-    testWidgets('GIVEN a retake WHEN the screen opens THEN the old type is shown, not changeable', (t) async {
-      await pumpNewScan(t, (r) async => json({}),
-          initialType: const EquipmentType(typeId: 't-Motor Nameplate', name: 'Motor Nameplate'));
-      expect(find.text('Equipment type · Motor Nameplate (same as the scan it replaces)'), findsOneWidget);
     });
 
     testWidgets('GIVEN a signed-in technician WHEN New scan is tapped on Home THEN it opens for their unit', (t) async {

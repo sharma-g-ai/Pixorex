@@ -60,6 +60,7 @@ export interface components {
         };
         ExportFilters: {
             bu_id?: components["schemas"]["Uuid"];
+            /** @description scans only. not_submitted, submitted, closed or discarded. */
             review_status?: string;
             equipment_type_id?: components["schemas"]["Uuid"];
             /** Format: date */
@@ -70,8 +71,8 @@ export interface components {
             category?: string;
         };
         ExportOptions: {
-            /** @description Scans exports only (audit exports ignore it). Always included: record_no, unit, location, equipment type, captured by, captured at, review status. field_values adds one column per field (value sent for approval); ai_vs_technician adds the AI value and confidence next to each; review_decision adds decision, reject category, decided by and decided at. */
-            columns?: ("field_values" | "ai_vs_technician" | "review_decision")[];
+            /** @description Scans exports only (audit exports ignore it). Always included: record_no, unit, location, equipment type, captured by, captured at, review status. field_values adds one column per field (its current value); ai_vs_technician adds the AI value and confidence next to each. */
+            columns?: ("field_values" | "ai_vs_technician")[];
             include_photo_links?: boolean;
         };
         ExportJob: {

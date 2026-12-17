@@ -123,25 +123,6 @@ async def retry_extraction(
 
 
 @router.post(
-    "/scans/{scan_id}/re-extract",
-    operation_id="reExtract",
-    status_code=202,
-    response_model=scans.AttemptSummary,
-)
-async def re_extract(
-    scan_id: UUID,
-    body: scans.ReExtract,
-    request: Request,
-    session: SignedIn,
-    idempotency_key: Annotated[UUID, Header()],
-) -> Response:
-    async def run() -> Response:
-        return idempotency.json_response(await scans.re_extract(session, scan_id, body), 202)
-
-    return await idempotency.once(session, request, idempotency_key, run)
-
-
-@router.post(
     "/scans/{scan_id}/discard", operation_id="discardScan", status_code=204, response_class=Response
 )
 async def discard_scan(scan_id: UUID, session: SignedIn) -> Response:

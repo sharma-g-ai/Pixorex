@@ -17,9 +17,9 @@ info:
 
     - A published location tree and a published equipment type are locked: any change returns 409 /problems/locked-after-publish.
 
-    - A scan pins one extraction_contract when created; it changes only on re-extract.
+    - A scan pins one extraction_contract when created: the unit''s most recently published type (paint labels only, no type picker, 15 Dec 2026).
 
-    - A scan gets at most 3 extraction attempts in total (first, retries and re-extracts).
+    - A scan gets at most 3 extraction attempts in total (first and retries).
 
     - The AI Inference Proxy is internal; apps never call it.'
 servers:
@@ -749,6 +749,9 @@ paths:
                   description: What the field is and where it usually appears on the label. Sent to the AI with every scan. Blank means none.
                 is_unique_in_unit:
                   type: boolean
+                is_primary_key:
+                  type: boolean
+                  description: See FieldInput.is_primary_key. is_required can't be set false while this is true.
                 flag_below_confidence:
                   type: number
                   description: 0 to 1, default 0.85
@@ -981,7 +984,7 @@ paths:
 
 
         Idempotency-Key must equal client_capture_id. Pins the type''s active extraction_contract and saves location_path_snapshot.
-        retake_of_scan_id: original must be the caller''s and rejected, or a draft that failed (retries left or not); it becomes closed. Screens T 32-46, 65-66, 71-72.'
+        retake_of_scan_id: original must be the caller''s, not submitted, and failed (retries left or not); it becomes closed. Screens T 32-46, 65-66, 71-72.'
       x-roles: &id009
       - field_technician
       x-brd:
@@ -1104,10 +1107,9 @@ paths:
 
 
         Creates attempt 1 (trigger first) and an outbox_event for the proxy. Safe to retry. Screens T 46, 52, 78.
-        With ocr_texts the event carries the text and the AI extracts from it, not from the photos. For a scan
-        created without a type, the same single AI call picks the unit''s published type the label fits (confidence
-        0.75 or more) or creates and publishes a new one (created_via ai_assist, audited as the technician), then
-        fills its fields; the scan and the attempt take its contract (auto schema selection, 27 Nov 2026).'
+        The event carries ocr_texts and the AI fills the scan''s type from that text with the tested prompt; photos
+        are never sent. Without ocr_texts the attempt fails (Retry or Retake). Auto schema selection and the
+        general photo prompt were removed on 15 Dec 2026.'
       x-roles: *id009
       x-brd:
       - US-011
@@ -1117,8 +1119,10 @@ paths:
       - *id010
       requestBody:
         required: false
-        description: Optional. The text the phone read from each photo with ML Kit OCR, in photo order. When sent,
-          the AI reads this text instead of the photos; a retry or re-extract sends the same text again.
+        description: Needed for extraction. The text the phone read from each photo with ML Kit OCR, in photo order;
+          the AI reads only this text, never the photos. The body may still be left out (ML Kit read nothing) so the
+          scan is not stuck while uploading - the upload is accepted and attempt 1 then fails, which offers the
+          technician Retry and Retake. A retry sends the same text again.
         content:
           application/json:
             schema:
@@ -1172,7 +1176,7 @@ paths:
       description: 'Contract ref 2.24 in the API Contracts doc.
 
 
-        Own technician, admins of the unit, or the technician assigned to review it. Screens T 53-54, 57, 78-79.'
+        Own technician, or admins of the unit. Screens T 53-54, 57, 78-79.'
       x-roles: *id004
       x-brd:
       - US-011
@@ -1235,69 +1239,16 @@ paths:
             application/problem+json:
               schema:
                 $ref: ./common.yaml#/components/schemas/Problem
-  /scans/{scanId}/re-extract:
-    post:
-      tags:
-      - Extraction
-      operationId: reExtract
-      summary: Re-extract as another equipment type
-      description: 'Contract ref 2.26 in the API Contracts doc.
-
-
-        Type mismatch path. Sets the scan''s equipment_type_id and contract_id to the new type''s active contract;
-        trigger re_extract. Screen T 54.'
-      x-roles: *id009
-      x-brd:
-      - none
-      x-brd-note: No BRD story found in the earlier contract mapping; feature comes from V3 data model + 13 Oct
-        screens. Confirm the story ID.
-      x-sprint: S3
-      parameters:
-      - *id005
-      - *id010
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                equipment_type_id:
-                  $ref: ./common.yaml#/components/schemas/Uuid
-              required:
-              - equipment_type_id
-      responses:
-        '202':
-          description: Attempt queued
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AttemptSummary'
-        '400':
-          $ref: ./common.yaml#/components/responses/BadRequest
-        '401':
-          $ref: ./common.yaml#/components/responses/Unauthorized
-        '403':
-          $ref: ./common.yaml#/components/responses/Forbidden
-        '404':
-          $ref: ./common.yaml#/components/responses/NotFound
-        '409':
-          description: '3 attempts used, wrong state, or type not published. Problem types: /problems/scan-attempts-used,
-            /problems/invalid-state, /problems/type-not-published.'
-          content:
-            application/problem+json:
-              schema:
-                $ref: ./common.yaml#/components/schemas/Problem
   /scans/{scanId}/discard:
     post:
       tags:
       - Capture
       operationId: discardScan
-      summary: Discard a scan before it is submitted for review
+      summary: Discard a scan before it is submitted
       description: 'Contract ref 2.27 in the API Contracts doc.
 
 
-        review_status becomes discarded. Screens T 55-56.'
+        review_status becomes discarded. Audit (review). Screens T 55-56.'
       x-roles: *id009
       x-brd:
       - none
@@ -1518,6 +1469,9 @@ components:
           description: What the field is and where it usually appears on the label. Sent to the AI with every scan. Blank means none. Replaces format_rule (change request 18 Nov 2026).
         is_unique_in_unit:
           type: boolean
+        is_primary_key:
+          type: boolean
+          description: Inventory counts this type's scans per value of this field ("Count scans by this field"). At most one per type; text or number only; always required, so true also sets is_required. Choosing another field moves it there (change request 14 Dec 2026).
         flag_below_confidence:
           type: number
           description: 0 to 1, default 0.85
@@ -1621,14 +1575,15 @@ components:
       - failed
       - retake_required
     ReviewStatus:
-      type: string
+      type:
+      - string
+      - 'null'
       enum:
-      - draft
-      - waiting_for_approval
-      - approved
-      - rejected
+      - submitted
       - closed
       - discarded
+      - null
+      description: Null until the technician submits the scan.
     Photo:
       type: object
       properties:
@@ -1688,6 +1643,9 @@ components:
           $ref: '#/components/schemas/DataType'
         is_required:
           type: boolean
+        is_primary_key:
+          type: boolean
+          description: The field Inventory counts this type's scans by (change request 14 Dec 2026). It needs a value before Submit; submit_anyway and unreadable don't get past it (409 /problems/count-field-empty). Always also is_required.
         description:
           type:
           - string
@@ -1717,11 +1675,6 @@ components:
             - no_confidence
             - missing_required
             - critical_not_found
-        submitted:
-          description: Only while the scan is rejected - what the technician sent for this field in the rejected revision (Was, screen T 69). Null otherwise.
-          oneOf:
-          - $ref: '#/components/schemas/SubmittedField'
-          - type: 'null'
       required:
       - field_key
       - label
@@ -1730,57 +1683,6 @@ components:
       - ai_value
       - confidence
       - flag_reasons
-    SubmittedField:
-      type: object
-      properties:
-        verification_state:
-          type: string
-          enum:
-          - accepted
-          - corrected
-          - unreadable
-          - left_empty
-        value:
-          type:
-          - string
-          - 'null'
-        unreadable_reason:
-          type:
-          - string
-          - 'null'
-        note:
-          type:
-          - string
-          - 'null'
-      required:
-      - verification_state
-      - value
-      - unreadable_reason
-      - note
-    Rejection:
-      type: object
-      description: Why the reviewer sent the scan back (screens T 68-69).
-      properties:
-        category:
-          type: string
-          enum:
-          - image_unclear
-          - data_correction_needed
-          - wrong_equipment_type
-          - other
-        note:
-          type:
-          - string
-          - 'null'
-        reviewer_name:
-          type: string
-        decided_at:
-          $ref: ./common.yaml#/components/schemas/Timestamp
-      required:
-      - category
-      - note
-      - reviewer_name
-      - decided_at
     Scan:
       type: object
       properties:
@@ -1795,7 +1697,7 @@ components:
           - string
           - 'null'
           format: uuid
-          description: Null until the AI has picked the type (auto schema selection).
+          description: The unit's type the scan took when it was created. Null only on scans made before 15 Dec 2026 that waited for auto selection.
         equipment_type_name:
           type:
           - string
@@ -1830,11 +1732,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AiField'
-        rejection:
-          description: Set while review_status is rejected, otherwise null.
-          oneOf:
-          - $ref: '#/components/schemas/Rejection'
-          - type: 'null'
         captured_at:
           $ref: ./common.yaml#/components/schemas/Timestamp
       required:
@@ -1859,7 +1756,8 @@ components:
           description: Made on the phone, equals Idempotency-Key
         equipment_type_id:
           $ref: ./common.yaml#/components/schemas/Uuid
-          description: Optional. Left out, the AI picks the type from the label in the worker, or creates one (auto schema selection, change request of 27 Nov 2026). A retake sends the old scan's type.
+          description: Deprecated and ignored. Every scan, retakes too, takes the unit's most recently published type (no type picker, 15 Dec 2026).
+          deprecated: true
         location_node_id:
           $ref: ./common.yaml#/components/schemas/Uuid
         photo_count:

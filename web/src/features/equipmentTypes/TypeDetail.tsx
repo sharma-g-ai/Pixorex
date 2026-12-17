@@ -81,6 +81,11 @@ export function TypeDetail({ buId, unitName, typeId, onDeleted }: TypeDetailProp
           <div className="text-xs text-ink-subtle">
             {dataTypeLabels[f.data_type]}
             {f.options?.length ? ` · ${f.options.join(', ')}` : ''}
+            {f.is_primary_key && (
+              <span className="ml-1.5 rounded bg-brand-navy-soft px-1.5 py-px font-bold text-brand-navy">
+                Scans counted by this
+              </span>
+            )}
           </div>
         </div>
       ),
@@ -89,8 +94,13 @@ export function TypeDetail({ buId, unitName, typeId, onDeleted }: TypeDetailProp
       header: 'Required',
       width: 1,
       cell: (f) =>
-        toggle(f.is_required ? 'Required' : 'Optional', f.is_required, () =>
-          updateField.mutate({ fieldId: f.field_id, is_required: !f.is_required }),
+        // The field scans are counted by must stay required.
+        f.is_primary_key ? (
+          <span className="text-meta font-bold text-ink-muted">Required</span>
+        ) : (
+          toggle(f.is_required ? 'Required' : 'Optional', f.is_required, () =>
+            updateField.mutate({ fieldId: f.field_id, is_required: !f.is_required }),
+          )
         ),
     },
     {
@@ -203,8 +213,9 @@ export function TypeDetail({ buId, unitName, typeId, onDeleted }: TypeDetailProp
           empty="No fields yet. Add at least one field to publish."
         />
         <p className="mt-3 text-xs text-ink-subtle">
-          <b>Required</b> — the technician must fill it. <b>Flag</b> — AI confidence under this
-          number is flagged.
+          <b>Required</b> — the technician must fill it. <b>Scans counted by this</b> — Inventory
+          adds up scans with the same value; technicians can't submit without it. <b>Flag</b> — AI
+          confidence under this number is flagged.
         </p>
       </Card>
 
@@ -281,7 +292,7 @@ export function TypeDetail({ buId, unitName, typeId, onDeleted }: TypeDetailProp
             <b className="text-ink">{fields.map((f) => f.label).join(', ')}</b>
           </p>
           <ul className="flex list-inside list-disc flex-col gap-2">
-            <li>Technicians in {unitName} can pick it after their next sync.</li>
+            <li>Every new scan in {unitName} will use this type from now on.</li>
             <li>
               <b className="text-ink">It's locked once published:</b> no renaming, no field changes
               and no deleting.

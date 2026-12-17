@@ -59,7 +59,7 @@ void main() {
     expect(api.keys, ['cap-1']);
     expect(api.bodies.single, containsPair('photo_count', 2));
     expect(api.bodies.single, containsPair('location_node_id', 'bin-05'));
-    expect(api.bodies.single, containsPair('equipment_type_id', 't1'));
+    expect(api.bodies.single.containsKey('equipment_type_id'), isFalse); // the unit's type
     expect(scan.scanId, 'scan-1');
   });
 

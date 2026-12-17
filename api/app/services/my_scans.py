@@ -18,6 +18,7 @@ from app.core.problems import ProblemError
 from app.core.storage import StorageConfig
 from app.repositories import audit
 from app.repositories import scans as repo
+from app.services.scans import ReviewStatus
 
 Verdict = Literal["accepted", "corrected", "unreadable", "left_empty"]
 UnreadableReason = Literal["label_worn", "not_on_nameplate", "covered_or_unreachable", "other"]
@@ -29,12 +30,9 @@ class MyScan(BaseModel):
     equipment_type_name: str | None  # null until the AI has picked it
     location_path: str
     processing_status: str
-    review_status: str
+    review_status: ReviewStatus | None  # null until it is submitted
     attempts_used: int
-    reject_category: str | None
-    resubmitted: bool  # a rejected scan, fixed and sent back
     retake_of_scan_id: UUID | None
-    reviewer_name: str | None  # who rejected it, or who a fix or retake goes to
     updated_at: datetime
     captured_at: datetime  # when the technician took the photo; set once, never changes
     thumbnail_url: str | None  # signed link to photo 1 (15 minutes); None without a photo
@@ -61,9 +59,9 @@ class RevisionInput(BaseModel):
 class Revision(BaseModel):
     revision_id: UUID
     revision_no: int
-    origin: Literal["technician_review", "rejection_fix"]
+    origin: Literal["technician_review"]
     empty_required_fields: list[str]
-    review_status: str
+    review_status: ReviewStatus
 
 
 def _require_technician(session: Session) -> None:
@@ -137,7 +135,8 @@ def _check_verdict(v: FieldVerdict) -> None:
 
 
 async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revision:
-    """Contract 3.2: self-review, or fix and resubmit after a rejection."""
+    """Contract 3.2: the technician checked the AI's answers and submits. Nobody approves it
+    after this (change request 14 Dec 2026): the scan counts at once."""
     caller = session.caller
     row = await repo.scan_for_update(session.conn, scan_id)
     if row is None:
@@ -146,9 +145,7 @@ async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revisi
         raise ProblemError(403, "forbidden")
     if row["bu_id"] not in caller.units("field_technician"):
         raise ProblemError(403, "forbidden")
-    self_review = row["review_status"] == "draft" and row["processing_status"] == "ready_to_review"
-    fixing = row["review_status"] == "rejected"
-    if not (self_review or fixing):
+    if row["review_status"] is not None or row["processing_status"] != "ready_to_review":
         raise ProblemError(409, "invalid-state", "This scan can't be submitted now.")
 
     attempts = [a for a in await repo.attempts(session.conn, scan_id) if a["status"] == "succeeded"]
@@ -204,6 +201,16 @@ async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revisi
                 "note": (v.note or "").strip() or None,
             }
         )
+    # Inventory counts scans by this field, so it needs a value: submit_anyway and
+    # "unreadable" don't get past it (change request 14 Dec 2026).
+    no_key = [f["label"] for k, f in known.items() if f["is_primary_key"] and not values[k]]
+    if no_key:
+        raise ProblemError(
+            409,
+            "count-field-empty",
+            f"Enter {no_key[0]} first: scans are counted by it.",
+            fields=no_key,
+        )
     if empty and not body.submit_anyway:
         labels = [known[k]["label"] for k in empty]
         raise ProblemError(
@@ -217,11 +224,10 @@ async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revisi
         session.conn,
         tenant_id=caller.tenant_id,
         scan_id=scan_id,
-        origin="rejection_fix" if fixing else "technician_review",
+        origin="technician_review",
         values=values,
         empty_required=empty,
         submitted_by=caller.user_id,
-        resubmit_to=await repo.rejected_by(session.conn, scan_id) if fixing else None,
         fields=rows,
     )
     await audit.record(
@@ -230,9 +236,9 @@ async def submit(session: Session, scan_id: UUID, body: RevisionInput) -> Revisi
         actor_user_id=caller.user_id,
         bu_id=row["bu_id"],
         category="review",
-        action="scan.resubmitted" if fixing else "scan.submitted",
-        summary=f"{'Resubmitted' if fixing else 'Submitted'} {row['record_no']} for review",
+        action="scan.submitted",
+        summary=f"Submitted {row['record_no']}",
         object_type="scan",
         object_id=scan_id,
     )
-    return Revision(**revision, review_status="waiting_for_approval")
+    return Revision(**revision, review_status="submitted")

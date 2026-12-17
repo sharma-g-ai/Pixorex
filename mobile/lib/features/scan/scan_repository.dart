@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
 import '../../core/india_time.dart';
-import '../review/delegated_models.dart';
 import 'capture_models.dart';
 import 'scan_models.dart';
 
@@ -47,11 +46,11 @@ class ScanRepository {
   // ---- capture -------------------------------------------------------------------------
 
   /// Contract 2.21. [clientCaptureId] is made when the photos are taken and doubles as the
-  /// Idempotency-Key, so sending it again after a lost connection returns the same scan.
+  /// Idempotency-Key, so sending it again after a lost connection returns the same scan. No
+  /// type is sent: the scan takes the unit's paint type (15 Dec 2026), retakes too.
   Future<Scan> createScan({
     required String buId,
     required String clientCaptureId,
-    String? equipmentTypeId,
     required String locationNodeId,
     required int photoCount,
     required DateTime capturedAt,
@@ -62,7 +61,6 @@ class ScanRepository {
         idempotencyKey: clientCaptureId,
         body: {
           'client_capture_id': clientCaptureId,
-          'equipment_type_id': ?equipmentTypeId, // left out: the AI picks the type
           'location_node_id': locationNodeId,
           'photo_count': photoCount,
           'captured_at': capturedAt.toUtc().toIso8601String(),
@@ -97,15 +95,14 @@ class ScanRepository {
   Future<void> retry(String scanId) =>
       _api.post('/scans/$scanId/retry-extraction', idempotencyKey: _uuid.v4());
 
-  /// Contract 2.26, only when `ready_to_review`: read again as another type (type mismatch).
-  Future<void> reExtract(String scanId, String equipmentTypeId) => _api.post(
-        '/scans/$scanId/re-extract',
-        idempotencyKey: _uuid.v4(),
-        body: {'equipment_type_id': equipmentTypeId},
-      );
-
   /// Contract 2.27, only before submitting.
   Future<void> discard(String scanId) => _api.post('/scans/$scanId/discard');
+
+  /// Contract 3.31: values already counted for the type that contain [q], most used first.
+  Future<List<CountValue>> countValues(String typeId, String q) async {
+    final j = await _api.get('/equipment-types/$typeId/count-values', query: {'q': q, 'limit': '5'});
+    return (j['items'] as List).map((e) => CountValue.fromJson(e as Map<String, dynamic>)).toList();
+  }
 
   /// Contract 3.2. [fields] are the `FieldVerdict` maps (section 6). Keep [idempotencyKey]
   /// for one press of Submit so a retry after a lost answer isn't a second revision.
@@ -123,7 +120,7 @@ class ScanRepository {
 
   // ---- My Scans ------------------------------------------------------------------------
 
-  /// Contract 3.1, newest change first. [tab]: `needs_action`, `in_progress`, `approved`,
+  /// Contract 3.1, newest change first. [tab]: `needs_action`, `in_progress`, `submitted`,
   /// or null for all. [from] filters on the capture date.
   Future<Page<MyScan>> myScans({String? tab, DateTime? from, String? q, String? cursor, int limit = 25}) async =>
       Page.fromJson(
@@ -136,46 +133,6 @@ class ScanRepository {
           'limit': '$limit',
         }),
         MyScan.fromJson,
-      );
-
-  // ---- delegated review: scans a BU Admin gave me to approve or reject ------------------
-
-  /// Contract 3.15: my active batches (one page is plenty: a technician has a few at most).
-  Future<List<ReviewBatch>> myReviewBatches() async =>
-      Page.fromJson(await _api.get('/me/review-batches', query: {'limit': '50'}), ReviewBatch.fromJson).items;
-
-  /// Contract 3.11: one batch with its scans.
-  Future<(ReviewBatch, List<Assignment>)> reviewBatch(String batchId) async {
-    final j = await _api.get('/review-batches/$batchId');
-    return (
-      ReviewBatch.fromJson(j['batch'] as Map<String, dynamic>),
-      (j['assignments'] as List).map((e) => Assignment.fromJson(e as Map<String, dynamic>)).toList(),
-    );
-  }
-
-  /// Contract 3.21: "Got it" on a changed decision (T 77) marks its notification read.
-  Future<void> markNotificationRead(String notificationId) =>
-      _api.post('/me/notifications/$notificationId/read');
-
-  /// Contract 3.4: the scan as submitted, read only.
-  Future<DelegatedScan> scanReview(String scanId) async =>
-      DelegatedScan.fromJson(await _api.get('/scans/$scanId/review'));
-
-  /// Contract 3.5. Keep [idempotencyKey] for one decision so a retry isn't a second one.
-  /// [rejectCategory] is required when rejecting; [note] is sent as typed (O-21 is open).
-  Future<void> decide(
-    String scanId, {
-    required bool approve,
-    required String idempotencyKey,
-    String? rejectCategory,
-    String? note,
-  }) =>
-      _api.post(
-        '/scans/$scanId/decisions',
-        idempotencyKey: idempotencyKey,
-        body: approve
-            ? {'decision': 'approved'}
-            : {'decision': 'rejected', 'reject_category': rejectCategory, 'note': note},
       );
 }
 

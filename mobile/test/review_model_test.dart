@@ -23,7 +23,7 @@ Scan valveScan() => Scan(
       equipmentTypeName: 'Control Valve',
       locationPath: 'Plant 04 › Bin 05',
       processingStatus: 'ready_to_review',
-      reviewStatus: 'draft',
+      reviewStatus: null,
       attemptsUsed: 1,
       fields: [
         field('model', 'CR 32-4-1 A-G-A-E-HQQE', flags: ['low_confidence'], confidence: 0.42),
@@ -44,7 +44,7 @@ Scan scanOf(List<AiField> fields) => Scan(
       equipmentTypeName: 'Control Valve',
       locationPath: 'Plant 04 › Bin 05',
       processingStatus: 'ready_to_review',
-      reviewStatus: 'draft',
+      reviewStatus: null,
       attemptsUsed: 1,
       fields: fields,
     );
@@ -52,6 +52,7 @@ Scan scanOf(List<AiField> fields) => Scan(
 List<String> keys(List<AiField> fields) => [for (final f in fields) f.fieldKey];
 
 void main() {
+  group('the field scans are counted by (Inventory)', countFieldTests);
   group('display order: red fields that need an answer first, then filled, then empty', () {
     test('GIVEN red, amber, filled and empty fields THEN red ones needing an answer come first (also empty ones), nothing is dropped', () {
       final d = ReviewDraft(valveScan());
@@ -170,5 +171,39 @@ void main() {
     final keys = (d.body()['fields'] as List).map((e) => (e as Map)['field_key']);
     expect(keys, isNot(contains('manufacturer')));
     expect(d.answerFor(d.scan.fields[5]).verdict, Verdict.accepted);
+  });
+}
+
+void countFieldTests() {
+  AiField batch(String? value, {List<String> flags = const []}) => AiField(
+        fieldKey: 'batch_no',
+        label: 'Batch No',
+        dataType: 'text',
+        isRequired: true,
+        isPrimaryKey: true,
+        aiValue: value,
+        flagReasons: flags,
+      );
+
+  test('GIVEN the count field is empty THEN Submit stays off until it has a value', () {
+    final d = ReviewDraft(scanOf([batch(null, flags: ['missing_required']), field('brand', 'Acme')]));
+    expect(d.missingKey?.label, 'Batch No');
+    expect(d.canSubmit, isFalse);
+    d.answer(d.scan.fields.first, const FieldAnswer.corrected('B-1023'));
+    expect(d.missingKey, isNull);
+    expect(d.canSubmit, isTrue);
+  });
+
+  test('GIVEN the count field is marked unreadable THEN it still counts as missing', () {
+    final d = ReviewDraft(scanOf([batch('B-1023', flags: ['low_confidence'])]));
+    d.answer(d.scan.fields.first, const FieldAnswer.unreadable(UnreadableReason.labelWorn));
+    expect(d.missingKey?.fieldKey, 'batch_no');
+    expect(d.canSubmit, isFalse);
+  });
+
+  test('GIVEN the API sends is_primary_key THEN the field reads it; older payloads mean false', () {
+    final json = {'field_key': 'k', 'label': 'K', 'data_type': 'text', 'is_required': true};
+    expect(AiField.fromJson({...json, 'is_primary_key': true}).isPrimaryKey, isTrue);
+    expect(AiField.fromJson(json).isPrimaryKey, isFalse);
   });
 }

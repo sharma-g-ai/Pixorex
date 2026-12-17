@@ -88,11 +88,10 @@ All of these are built and tested.
 | Upload done | `POST /scans/{scanId}/upload-complete` | 2.23 |
 | Results | `GET /scans/{scanId}` | 2.24 |
 | Scan details, history | `GET /scans/{scanId}/history` | 3.28 |
-| Retry, type mismatch | `POST /scans/{scanId}/retry-extraction`, `POST /scans/{scanId}/re-extract` | 2.25, 2.26 |
+| Retry | `POST /scans/{scanId}/retry-extraction` | 2.25 |
 | Discard | `POST /scans/{scanId}/discard` | 2.27 |
 | My Scans | `GET /me/scans` | 3.1 |
-| Submit, fix and resubmit | `POST /scans/{scanId}/revisions` | 3.2 |
-| Delegated review | `GET /me/review-batches`, `GET /review-batches/{batchId}`, `GET /scans/{scanId}/review`, `POST /scans/{scanId}/decisions` | 3.15, 3.11, 3.4, 3.5 |
+| Submit | `POST /scans/{scanId}/revisions` | 3.2 |
 | Notifications | `GET /me/notifications`, `POST /me/notifications/{id}/read`, `POST /me/notifications/read-all` | 3.19–3.21 |
 
 ---
@@ -100,15 +99,15 @@ All of these are built and tested.
 ## 5. Capture, step by step
 
 1. **On the phone:** make `client_capture_id` (a UUID) when the photo is taken, and keep it with the queued scan. The offline queue lives only on the phone.
-1a. **Read the label on the phone** (auto schema selection, standup 26 Nov 2026): the technician no longer chooses an equipment type. After the photos, read each one with ML Kit text recognition; the texts, in photo order, go with upload-complete (step 4). If nothing is read from any photo, ask for closer photos.
-2. **Create the scan** with `client_capture_id`, `location_node_id`, `photo_count` (1–4), `captured_at`, and `retake_of_scan_id` for a retake. Leave `equipment_type_id` out: the scan then has no type (`equipment_type_id`, `equipment_type_name` and `contract_id` are null) until the AI picks it. A retake sends the old scan's type, when it had one. Send `Idempotency-Key` = `client_capture_id`.
+1a. **Read the label on the phone**: the technician never chooses an equipment type (15 Dec 2026: paint labels only; every scan takes the unit's paint type). After the photos, read each one with ML Kit text recognition; the texts, in photo order, go with upload-complete (step 4). If nothing is read from any photo, ask for closer photos: the AI reads only this text.
+2. **Create the scan** with `client_capture_id`, `location_node_id`, `photo_count` (1–4), `captured_at`, and `retake_of_scan_id` for a retake. Don't send `equipment_type_id` (it is ignored): every scan, retakes too, takes the unit's most recently published type at once. Send `Idempotency-Key` = `client_capture_id`.
    - **201:** new scan, `processing_status: "uploading"`, with its `record_no`, 10 digits, e.g. `1000000040` (show it as `100 000 004 0`).
    - **200:** the same capture was sent before; this is the same scan. Safe after a lost connection, and never counted twice.
    - **409:**
      - `idempotency-conflict`: same id, different details;
-     - `type-not-published`;
+     - `type-not-published`: the unit has no published type yet;
      - `location-not-published`;
-     - `invalid-state`: a retake target that isn't yours, or isn't rejected, failed or "retake required".
+     - `invalid-state`: a retake target that isn't yours, is already submitted, or isn't failed or "retake required".
 3. **Upload each photo**: `PUT /scans/{scanId}/photos/1` … with header `Content-Type: image/jpeg`, the raw JPEG bytes as the body, and header `Content-Digest: sha-256=:<base64 of the SHA-256>:` (RFC 9530).
    - Max 2 MB (2 × 1024 × 1024 bytes).
    - Sending the same number again replaces it.
@@ -117,7 +116,7 @@ All of these are built and tested.
      - `digest-mismatch`;
      - `validation`: not a JPEG, or a photo number outside 1–4.
 4. **Confirm**: `POST /scans/{scanId}/upload-complete` with body `{ocr_texts: [...]}` (the same texts as step 1a) → **202** `{attempt_no: 1, processing_status: "extracting"}`.
-   - With `ocr_texts` the AI reads the text, not the photos. For a scan without a type, one AI call picks the unit's published type the label fits (confidence 0.75 or more), or creates and publishes a new one, and fills its fields. Poll `GET /scans/{scanId}`: at `ready_to_review` the scan carries the type (name, id) and each field with its value and confidence. Retry and re-extract reuse the same text. Without a body the photos are read.
+   - The AI reads only `ocr_texts`, with the tested prompt; photos are never sent. Without them the attempt fails (Retry or Retake). Poll `GET /scans/{scanId}`: at `ready_to_review` each field has its value and confidence. Retry reuses the same text.
    - Safe to repeat.
    - **409** `photos-missing`: a photo number is missing.
    - **409** `invalid-state`: already confirmed, for example a repeat after a lost answer once extraction has moved on. Not an error: read `GET /scans/{scanId}` and carry on from its `processing_status`.
@@ -127,16 +126,15 @@ All of these are built and tested.
    - `failed`: the technician can retry (step 7). `retake_required`: all 3 attempts are used, so only a retake is left (step 2, `retake_of_scan_id`).
 6. **Results** (`GET /scans/{scanId}`):
    - `fields`: each with `ai_value`, `confidence` and `flag_reasons`.
-   - `latest_attempt`: holds `detected_label` and `suggested_type_id` for the type mismatch screen.
+   - `latest_attempt`: `detected_label` is "Not a paint or coating label" when the AI thinks so, else null.
    - `photos[].view_url`: signed, valid 15 minutes. Fetch a new one after that.
 7. **Then one of these:**
    - **Retry**, only when `failed`;
-   - **Re-extract** as another type, only when `ready_to_review`;
    - **Discard**, only before submitting.
 
-   Retry and re-extract need the scan still unsubmitted. **3 attempts** in total, then `409 scan-attempts-used`: retake only.
+   Retry needs the scan still unsubmitted. **3 attempts** in total, then `409 scan-attempts-used`: retake only.
 
-**Status names** (`processing_status`): `uploading`, `extracting`, `ready_to_review`, `failed`, `retake_required`. `queued_on_phone` exists only on the phone. `review_status`: `draft`, `waiting_for_approval`, `approved`, `rejected`, `closed` (replaced by a retake), `discarded`.
+**Status names** (`processing_status`): `uploading`, `extracting`, `ready_to_review`, `failed`, `retake_required`. `queued_on_phone` exists only on the phone. `review_status`: null until the technician submits, then `submitted`; or `closed` (replaced by a retake), `discarded`. There is no approval step (Dec 2026).
 
 **Sending a backlog.** When the network returns, send the queued scans oldest first, and no more than 2 at a time (steps 2 to 4 for one scan, then the next). The AI works through scans in the order they are confirmed, so one large burst makes every other scan wait, including one the technician is watching. Every call in steps 2 to 4 is safe to repeat after a lost connection.
 
@@ -144,7 +142,7 @@ All of these are built and tested.
 
 ## 6. Self-review and submit (`POST /scans/{scanId}/revisions`)
 
-Allowed when the scan is a draft that's `ready_to_review`, or when it was `rejected` (fix and resubmit). Send `Idempotency-Key`.
+Allowed when the scan is `ready_to_review` and not submitted yet. Send `Idempotency-Key`.
 
 ```json
 {
@@ -164,8 +162,10 @@ Allowed when the scan is a draft that's `ready_to_review`, or when it was `rejec
 - `unreadable` needs `unreadable_reason` (`label_worn`, `not_on_nameplate`, `covered_or_unreachable`, `other`). `other` needs a `note`.
 - A **required** field that ends with no value is empty. Marked unreadable doesn't count as empty.
   - Empty without `submit_anyway: true` → `409 required-fields-empty`, with the labels in `fields`.
+  - The field with `is_primary_key: true` (what Inventory counts scans by) must have a value. `submit_anyway` and unreadable don’t get past it → `409 count-field-empty`, with its label in `fields`. Block Submit on the phone while it is empty.
+  - While it is being typed, offer the values already used: `GET /equipment-types/{typeId}/count-values?q=` (contract 3.31, most used first). Online only; a new value can always be typed.
   - With it, send those fields as `left_empty`; they're listed in `empty_required_fields`.
-- **201:** the scan is now `waiting_for_approval`. After a rejection, the fix goes back to whoever rejected it.
+- **201:** the scan is now `submitted`. Nobody approves it and the technician has nothing more to do; an admin may correct its values later.
 
 Progress before submitting stays on the phone.
 
@@ -177,9 +177,9 @@ Your own scans, newest change first. Filters: `bu_id`, `tab`, `review_status`, `
 
 | Tab | Contains |
 |---|---|
-| `needs_action` | Drafts that are `ready_to_review`, `failed` or `retake_required`, and any `rejected` scan |
-| `in_progress` | Drafts that are `uploading` or `extracting`, and `waiting_for_approval` |
-| `approved` | `approved` |
+| `needs_action` | Not submitted, and `ready_to_review`, `failed` or `retake_required` |
+| `in_progress` | Not submitted, and `uploading` or `extracting` |
+| `submitted` | `submitted` |
 | `all` (or none) | Everything except discarded (ask for those with `review_status=discarded`); closed ones are listed |
 
 `q` searches the type name, the submitted values (serial etc.) and the location path.
@@ -193,7 +193,7 @@ Your own scans, newest change first. Filters: `bu_id`, `tab`, `review_status`, `
 | AI extraction runs in the worker (21 Oct) | After upload-complete, poll `GET /scans/{scanId}`: usually `ready_to_review` in seconds, or `failed` (retry) / `retake_required` after 3 attempts. Needs `PIXOREX_OPENAI_API_KEY` in the backend's `.env`. |
 | Invite link opens the web page `/activate#token=…` | How a technician's link opens the app (deep link or app link) is **not decided**. Agree it with the API side before building T 03–05. |
 | Phone number change (1.4, 1.5) | Removed (D-12, 19 Nov 2026): no phone numbers. |
-| Photo link name | `view_url` in `GET /scans/{scanId}`, `url` in `GET /scans/{scanId}/review`, as each contract says. |
+| Photo link name | `view_url` in `GET /scans/{scanId}`. |
 | `photo_count` | Not stored (no database column yet). Upload-complete checks photos 1..n have no gap. Send exactly the photos you said. |
 | Monthly scan limit (402) | Counted, never refused yet: where the limit lives is undecided. |
 | Rate limit (429) | Not built yet. |

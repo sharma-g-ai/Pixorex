@@ -12,7 +12,7 @@ Two worker containers share one outbox table. Each claims only its own event typ
 
 | Container | Role | What it runs | Wake interval |
 |---|---|---|---|
-| `worker` | `general` | Email, exports, escalation, waiting and batch alerts, invite expiry, idempotency-key cleanup, Keycloak re-read | 15 seconds for the outbox, 60 seconds for scheduled jobs, 5 minutes for the Keycloak re-read |
+| `worker` | `general` | Email, exports, invite expiry, idempotency-key cleanup, Keycloak re-read | 15 seconds for the outbox, 60 seconds for scheduled jobs, 5 minutes for the Keycloak re-read |
 | `extraction-worker` | `extraction` | `extraction.run` only | 15 seconds, the same setting as email |
 
 Compose starts one extraction container. More copies are `--scale extraction-worker=N`. Each copy runs one OpenAI call at a time.
@@ -35,7 +35,7 @@ flowchart TD
   J --> N[Phone polls GET /scans/id]
   L --> N
   N --> O[Technician checks each field and submits a revision]
-  O --> P[A different person approves or rejects that revision]
+  O --> P[Scan is submitted; an admin can correct its values later]
 ```
 
 Uploads do not call OpenAI. Each photo is stored when it arrives. `upload-complete` checks that photos 1 to n are all there, queues attempt 1, writes the outbox row in the same transaction, and returns. The phone learns the result by polling `GET /scans/{id}`. There is no push when extraction finishes.
@@ -153,7 +153,7 @@ Needs the decision below. "Defer" means: leave the attempt `queued` and the scan
 
 - Claim with a lease. In a short transaction, set `next_run_at` to now plus a little more than `ai_timeout_s` (for example 90 seconds) and commit. The existing column does the job, and an event whose worker died becomes due again when the lease ends.
 - Read what the call needs, then give the connection back. Read the photos and call OpenAI with no transaction open.
-- Write the result in a second short transaction: lock the attempt and scan, check the attempt is still `queued` and the scan is still `draft` and `extracting`, then save the values and mark the event done. If the scan was discarded during the call, nothing is written. If the lease ran out and a second worker also called OpenAI, only the first write lands.
+- Write the result in a second short transaction: lock the attempt and scan, check the attempt is still `queued` and the scan is still not submitted and `extracting`, then save the values and mark the event done. If the scan was discarded during the call, nothing is written. If the lease ran out and a second worker also called OpenAI, only the first write lands.
 - Effects: `discard` and a repeated `upload-complete` no longer wait on the worker, a connection is held for milliseconds instead of the whole call, and the pool can stay small.
 - This applies to extraction events only. Email and export handlers keep running inside the claim transaction, which their at-least-once handling relies on.
 - Optional: write `running` when the lease is taken, and let the final write accept `queued` or `running`. The contract already declares the status.
@@ -161,7 +161,7 @@ Needs the decision below. "Defer" means: leave the attempt `queued` and the scan
 
 Done, as planned except that `running` is not written:
 
-- `outbox.py`: an event type listed in `LEASED` (only `extraction.run`) is claimed in a short transaction that also sets `next_run_at` to now plus `ai_timeout_s` plus 30 seconds. `extraction.prepare` reads the attempt, the photo keys, the fields, and the types in that transaction. `extraction.call` reads the photos and asks OpenAI with no connection held, inside one deadline of `ai_timeout_s` plus 10 seconds. `extraction.finish` runs in a second short transaction: it locks the attempt again and saves the outcome only if the attempt is still `queued` and the scan is still `draft` and `extracting`.
+- `outbox.py`: an event type listed in `LEASED` (only `extraction.run`) is claimed in a short transaction that also sets `next_run_at` to now plus `ai_timeout_s` plus 30 seconds. `extraction.prepare` reads the attempt, the photo keys, the fields, and the types in that transaction. `extraction.call` reads the photos and asks OpenAI with no connection held, inside one deadline of `ai_timeout_s` plus 10 seconds. `extraction.finish` runs in a second short transaction: it locks the attempt again and saves the outcome only if the attempt is still `queued` and the scan is still not submitted and `extracting`.
 - A failed try is now one SQL update that adds 1 to `attempts` and only touches events that are still pending, so a slow worker cannot bring back an event that another worker finished.
 - `run_due` takes a `stop` event, so a worker told to stop takes no more events, and Compose gives the container 90 seconds (`stop_grace_period`) to finish the calls in flight. A worker that is killed anyway leaves a leased event that comes due when the lease ends.
 - Tests: a discard and a repeated `upload-complete` during a call answer at once; a worker that dies leaves a leased event with no failure counted; when a lease runs out and a second worker extracts the scan, the first call result is not saved again; a worker told to stop takes no more events.

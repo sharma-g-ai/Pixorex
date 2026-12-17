@@ -99,8 +99,13 @@ def test_adding_one_unit_of_a_multi_unit_invite_cancels_the_whole_invite(
     saved = api.put(f"/bu-admins/{admin}/business-units", ERIN, json={"bu_ids": [first, second]})
     assert saved.status_code == 200, saved.text
     # THEN the whole invite ends: the link and resend refuse it, no unit row stays pending
-    rows = owner_sql("SELECT status FROM invite WHERE id = %s OR bu_id = %s", (invite_id, third))
-    assert {r[0] for r in rows} == {"cancelled"}
+    # (the third unit's own, separate invite from its creation is not part of this link)
+    rows = owner_sql(
+        "SELECT bu_id::text, status FROM invite"
+        " WHERE token_hash = (SELECT token_hash FROM invite WHERE id = %s)",
+        (invite_id,),
+    )
+    assert dict(rows) == {second: "cancelled", third: "cancelled"}
     preview = api.post("/invites/preview", json={"token": token})
     assert preview.json()["type"] == "/problems/invite-cancelled", preview.text
     assert api.post(f"/invites/{invite_id}/resend", ERIN).status_code == 409

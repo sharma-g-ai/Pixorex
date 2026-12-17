@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'capture_models.dart';
 import 'scan_repository.dart';
 
 /// Colours of the dark capture screens (design 30-32).
@@ -14,29 +13,27 @@ class CaptureColors {
   static const selectBorder = Color(0xFF7FA3EA);
 }
 
-/// New scan (design 30-32): point and capture. The technician no longer picks the equipment
-/// type: it is chosen from the label's text after the photos (auto schema selection, standup
-/// 26 Nov 2026; contract 2.28). The camera plugs in through [viewfinder] and the callbacks.
+/// New scan (design 30-32): point and capture. There is no equipment type to pick: every scan
+/// takes the unit's paint type (15 Dec 2026). The camera plugs in through [viewfinder] and the
+/// callbacks.
 class NewScanScreen extends StatefulWidget {
   const NewScanScreen({
     super.key,
     required this.scans,
     required this.buId,
     required this.unitName,
-    this.initialType,
     this.retakeOf,
     this.onShutter,
     this.onGallery,
     this.onCamera,
     this.onMyScans,
     this.viewfinder,
+    this.status,
   });
   final ScanRepository scans;
   final String buId;
   final String unitName;
 
-  /// A retake keeps the type of the scan it replaces (design 65); shown, not changeable.
-  final EquipmentType? initialType;
 
   /// Name of the scan this one replaces (design 65).
   final String? retakeOf;
@@ -49,6 +46,9 @@ class NewScanScreen extends StatefulWidget {
 
   /// The live camera, given the hint to show over it.
   final Widget Function(String hint)? viewfinder;
+
+  /// Scans still being sent in the background, under the top bar.
+  final Widget? status;
 
   @override
   State<NewScanScreen> createState() => _NewScanScreenState();
@@ -87,6 +87,7 @@ class _NewScanScreenState extends State<NewScanScreen> {
                   ),
               ]),
             ),
+            ?widget.status,
             if (widget.retakeOf != null)
               Container(
                 margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -109,10 +110,6 @@ class _NewScanScreenState extends State<NewScanScreen> {
                 TextSpan(text: widget.unitName, style: const TextStyle(fontWeight: FontWeight.w700, color: CaptureColors.text)),
 
               ])),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: _TypeNote(retakeType: widget.initialType?.name),
             ),
             Expanded(
               child: Builder(builder: (_) {
@@ -150,26 +147,6 @@ class _NewScanScreenState extends State<NewScanScreen> {
       ),
     );
   }
-}
-
-/// Where the type comes from: the label itself, or (retake) the scan being replaced.
-class _TypeNote extends StatelessWidget {
-  const _TypeNote({this.retakeType});
-  final String? retakeType;
-
-  @override
-  Widget build(BuildContext context) => Row(children: [
-        const Icon(Icons.auto_awesome, size: 16, color: CaptureColors.selectBorder),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            retakeType == null
-                ? 'Equipment type is picked from the label automatically'
-                : 'Equipment type · $retakeType (same as the scan it replaces)',
-            style: const TextStyle(fontSize: 12.5, color: CaptureColors.text),
-          ),
-        ),
-      ]);
 }
 
 class _StaticViewfinder extends StatelessWidget {
@@ -239,7 +216,7 @@ class _Shutter extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Text(onTap == null ? 'Pick a type first' : 'Take photo',
+            Text(onTap == null ? 'Camera not ready' : 'Take photo',
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: CaptureColors.muted)),
           ]),
         ),

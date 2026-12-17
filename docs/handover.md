@@ -17,13 +17,13 @@ Branch: `feature/PX-02-mobile-api`. Read this first. It says what is done, what 
 **Web dashboard** (Enterprise Admin and BU Admin), built from the canvas screens:
 - Overview, units and the unit page; BU Admins; invites; technicians.
 - Location setup and publish; equipment types and fields. Since 13 Nov, location setup is a guided flow (describe one place, name each kind, then a working page with a phone preview): web only, same contracts and data. See `docs/proposals/location-setup-flow-plan.md`.
-- Review queue, scan review, approve and reject, override; delegation to technicians.
-- Escalated scans; all scans; audit log; notifications bell; CSV export (large exports as a download link).
+- Scans for both admins: list with filters, one scan with its photos, values and history, and editing a submitted scan. There is no approval step since Dec 2026.
+- Audit log; notifications bell; CSV export (large exports as a download link).
 
 **API** (FastAPI, `api/`):
 - Every endpoint the web screens use (contracts S2–S5), checked against `contracts/*.yaml` by an automatic test.
-- **For the mobile app:** create scan, upload photos, upload complete, scan detail, retry, re-extract, discard, My Scans, submit and resubmit, my review batches. The full guide is [mobile-api.md](mobile-api.md).
-- **Worker:** emails, the 24-hour escalation, waiting and stuck-batch alerts, invite expiry, and building large CSV exports into MinIO.
+- **For the mobile app:** create scan, upload photos, upload complete, scan detail, retry, discard, My Scans, submit. The full guide is [mobile-api.md](mobile-api.md).
+- **Worker:** emails, invite expiry, and building large CSV exports into MinIO.
 - **Keycloak events:** `POST /internal/keycloak-events` turns sign-in, failed sign-in, session end and lock events into audit rows.
 - 193 automatic tests pass.
 
@@ -45,7 +45,7 @@ Branch: `feature/PX-02-mobile-api`. Read this first. It says what is done, what 
 | 4 | Home and unit switch, location picker, equipment types (cached for offline) | |
 | 5 | Camera capture, photo checks, offline queue | Queue encrypted (AES-256, hardware-backed key); architect co-signs the encryption |
 | 6 | Upload, results, flagged-field review, submit, retake, retry, discard | mobile-api.md §5–6 |
-| 7 | My Scans, delegated review, notifications, profile, sign-out | mobile-api.md §4, §7 |
+| 7 | My Scans, notifications, profile, sign-out | mobile-api.md §4, §7 |
 | 8 | Root/jailbreak detection, certificate pinning | ARCHITECTURE: security |
 | 9 | Android and iOS builds, testing on real phones | iOS needs a Mac |
 

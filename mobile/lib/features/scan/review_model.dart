@@ -38,7 +38,7 @@ class FieldAnswer {
   final String? note;
 }
 
-/// Self-review of a scan before it goes to a reviewer (design 57-62, docs/mobile-api.md
+/// The technician's check of a scan before it is submitted (design 57-62, docs/mobile-api.md
 /// section 6). Only flagged fields need an answer; the rest are kept as the AI read them.
 class ReviewDraft {
   ReviewDraft(this.scan) : _answers = {for (final f in scan.fields) if (f.isFlagged) f.fieldKey: const FieldAnswer.pending()};
@@ -54,7 +54,7 @@ class ReviewDraft {
 
   int get checked => _answers.values.where((a) => a.verdict != Verdict.pending).length;
 
-  /// The value the reviewer will see, or null when the field ends up empty.
+  /// The value that is submitted, or null when the field ends up empty.
   String? valueOf(AiField f) {
     final a = answerFor(f);
     return switch (a.verdict) {
@@ -88,7 +88,16 @@ class ReviewDraft {
       .where((f) => answerFor(f).verdict == Verdict.pending && !(f.isRequired && valueOf(f) == null))
       .length;
 
-  bool get canSubmit => leftToCheck == 0;
+  /// The field scans are counted by, while it has no value: Submit stays off until it does
+  /// ("Submit anyway" doesn't get past it; the API answers 409 count-field-empty).
+  AiField? get missingKey {
+    for (final f in scan.fields) {
+      if (f.isPrimaryKey && valueOf(f) == null) return f;
+    }
+    return null;
+  }
+
+  bool get canSubmit => leftToCheck == 0 && missingKey == null;
 
   /// Body of `POST /scans/{scanId}/revisions`. With [submitAnyway], empty required
   /// fields are sent as `left_empty`.
@@ -122,11 +131,9 @@ class ReviewDraft {
 FlagLevel flagLevel(AiField f) => f.flagReasons.every((r) => r == 'no_confidence') ? FlagLevel.checkThis : FlagLevel.likelyWrong;
 
 /// "Low confidence · 42%" etc. (design 57): the first reason, as the technician reads it.
-String flagText(AiField f) => flagReasonText(f.flagReasons.firstOrNull, f.confidence);
-
-/// One flag reason in words; also used where a reviewer reads someone else's scan.
-String flagReasonText(String? r, double? confidence) {
-  return switch (r) {
+String flagText(AiField f) {
+  final confidence = f.confidence;
+  return switch (f.flagReasons.firstOrNull) {
     'low_confidence' => confidence == null ? 'Low confidence' : 'Low confidence · ${(confidence * 100).round()}%',
     'format_failed' => "Doesn't match the field type",
     'no_confidence' => 'No confidence score from the reader',
@@ -134,68 +141,4 @@ String flagReasonText(String? r, double? confidence) {
     'critical_not_found' => 'Critical field · not found on photo',
     _ => 'Flagged',
   };
-}
-
-/// Fixing a rejected scan (design 69): every field starts as the technician last sent it,
-/// and any of them can be corrected again before it goes back to the reviewer.
-class RejectionFix {
-  RejectionFix(this.scan);
-
-  final Scan scan;
-  final Map<String, String> _fixes = {};
-
-  /// Fields the technician answered in the rejected revision, in the type's order.
-  List<AiField> get fields => scan.fields.where((f) => f.submitted != null).toList();
-
-  /// What was sent last time: the corrected value, or the AI value when it was kept.
-  String? sentValue(AiField f) => switch (f.submitted?.verificationState) {
-        'corrected' => f.submitted!.value,
-        'accepted' => f.submitted!.value ?? f.aiValue,
-        _ => null,
-      };
-
-  String? fixOf(AiField f) => _fixes[f.fieldKey];
-
-  /// An empty or unchanged value undoes the fix.
-  void fix(AiField f, String value) {
-    final v = value.trim();
-    if (v.isEmpty || v == sentValue(f)) {
-      _fixes.remove(f.fieldKey);
-    } else {
-      _fixes[f.fieldKey] = v;
-    }
-  }
-
-  void undo(AiField f) => _fixes.remove(f.fieldKey);
-
-  int get corrected => _fixes.length;
-
-  /// Required fields that would still go back empty.
-  bool get _leavesRequiredEmpty =>
-      fields.any((f) => f.isRequired && fixOf(f) == null && f.submitted!.verificationState == 'left_empty');
-
-  /// Body of `POST /scans/{scanId}/revisions`: the new fixes, and every other field
-  /// answered as it was before (the API needs an answer for each flagged field again).
-  Map<String, dynamic> body() => {
-        'fields': [
-          for (final f in fields)
-            if (fixOf(f) != null)
-              {'field_key': f.fieldKey, 'verification_state': 'corrected', 'value': fixOf(f)}
-            else
-              _resend(f, f.submitted!),
-        ],
-        'submit_anyway': _leavesRequiredEmpty,
-      };
-
-  Map<String, dynamic> _resend(AiField f, SubmittedField s) => switch (s.verificationState) {
-        'corrected' => {'field_key': f.fieldKey, 'verification_state': 'corrected', 'value': s.value},
-        'unreadable' => {
-            'field_key': f.fieldKey,
-            'verification_state': 'unreadable',
-            'unreadable_reason': s.unreadableReason,
-            if (s.note != null && s.note!.isNotEmpty) 'note': s.note,
-          },
-        'left_empty' => {'field_key': f.fieldKey, 'verification_state': 'left_empty'},
-        _ => {'field_key': f.fieldKey, 'verification_state': 'accepted'},
-      };
 }

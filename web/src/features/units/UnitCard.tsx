@@ -47,13 +47,13 @@ export function UnitCard({ unit, alsoRuns, adminLastActive, invite }: UnitCardPr
           <b>No BU Admin.</b>{' '}
           {invite?.status === 'pending'
             ? `Invite to ${invite.email} pending`
-            : 'Its scans that wait over 24 hours come to you.'}
+            : 'Nobody manages its technicians or equipment types.'}
         </div>
       )}
 
       <div className="rounded-lg bg-page px-3 py-2.5">
-        <div className="text-xl font-bold">{unit.waiting_count ?? 0}</div>
-        <div className="text-meta text-ink-muted">waiting review</div>
+        <div className="text-xl font-bold">{unit.scans_this_month ?? 0}</div>
+        <div className="text-meta text-ink-muted">scans this month</div>
       </div>
 
       {/* The whole card opens the unit, as on the canvas; the link stretches over it. */}

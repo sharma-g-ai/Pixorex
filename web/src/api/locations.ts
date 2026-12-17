@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { businessUnitsQueryKey } from './businessUnits'
-import { api, unwrap } from './client'
+import { ApiError, api, unwrap } from './client'
 import type { components } from './generated/s3'
 import { useRefreshingMutation } from './useRefreshingMutation'
 
@@ -10,6 +10,12 @@ export type LevelInput = components['schemas']['LevelInput']
 export type LocationNode = components['schemas']['LocationNode']
 export type Requirement = components['schemas']['Requirement']
 
+export interface PublishedPlace {
+  node_id: string
+  name: string
+  children: PublishedPlace[]
+}
+
 const setupKey = (buId: string) => ['locations', buId] as const
 
 /** Contract 2.1: a unit's levels and location tree (EA). */
@@ -18,6 +24,26 @@ export function useLocationSetup(buId: string) {
     queryKey: setupKey(buId),
     queryFn: async () =>
       unwrap(await api.GET('/business-units/{buId}/locations', { params: { path: { buId } } })),
+  })
+}
+
+/** Contract 2.9: the unit's published places (any role in the unit); none before publishing. */
+export function usePublishedPlaces(buId: string) {
+  return useQuery({
+    queryKey: [...setupKey(buId), 'published'],
+    queryFn: async () => {
+      try {
+        const tree = unwrap(
+          await api.GET('/business-units/{buId}/locations/published', {
+            params: { path: { buId } },
+          }),
+        )
+        return (tree.tree_snapshot as { nodes?: PublishedPlace[] }).nodes ?? []
+      } catch (err) {
+        if (err instanceof ApiError && err.problem.status === 404) return []
+        throw err
+      }
+    },
   })
 }
 

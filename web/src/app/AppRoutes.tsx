@@ -4,13 +4,10 @@ import { ApiError } from '../api/client'
 import { useMe } from '../api/me'
 import { AuditLogPage } from '../features/auditLog/AuditLogPage'
 import { BuAdminsPage } from '../features/buAdmins/BuAdminsPage'
-import { EscalationsPage } from '../features/escalations/EscalationsPage'
 import { EquipmentTypesPage } from '../features/equipmentTypes/EquipmentTypesPage'
+import { InventoryPage } from '../features/inventory/InventoryPage'
 import { LocationsPage } from '../features/locations/LocationsPage'
-import { BatchPage } from '../features/review/BatchPage'
-import { DelegationsPage } from '../features/review/DelegationsPage'
-import { ReviewQueuePage } from '../features/review/ReviewQueuePage'
-import { ScanReviewPage } from '../features/review/ScanReviewPage'
+import { ScanPage } from '../features/scans/ScanPage'
 import { ScansPage } from '../features/scans/ScansPage'
 import { TechniciansPage } from '../features/staff/TechniciansPage'
 import { BuHomePage } from '../features/home/BuHomePage'
@@ -32,10 +29,8 @@ const screens: Partial<Record<string, ReactNode>> = {
   '/locations': <LocationsPage />,
   '/technicians': <TechniciansPage />,
   '/equipment-types': <EquipmentTypesPage />,
-  '/review-queue': <ReviewQueuePage />,
-  '/delegations': <DelegationsPage />,
-  '/escalations': <EscalationsPage />,
   '/scans': <ScansPage />,
+  '/inventory': <InventoryPage />,
   '/audit-log': <AuditLogPage />,
 }
 
@@ -45,22 +40,9 @@ const subPages: Record<DashboardRole, { path: string; element: ReactNode }[]> = 
     { path: '/overview/new-unit', element: <CreateUnitPage /> },
     { path: '/overview/units/:buId', element: <UnitDetailPage /> },
     { path: '/overview/units-without-bu-admin', element: <VacantUnitsPage /> },
-    {
-      path: '/escalations/:scanId',
-      element: <ScanReviewPage back={{ to: '/escalations', label: 'Escalated scans' }} />,
-    },
-    {
-      path: '/scans/:scanId',
-      element: <ScanReviewPage back={{ to: '/scans', label: 'Scans' }} />,
-    },
+    { path: '/scans/:scanId', element: <ScanPage /> },
   ],
-  bu_admin: [
-    {
-      path: '/review-queue/:scanId',
-      element: <ScanReviewPage back={{ to: '/review-queue', label: 'Review queue' }} />,
-    },
-    { path: '/delegations/:batchId', element: <BatchPage /> },
-  ],
+  bu_admin: [{ path: '/scans/:scanId', element: <ScanPage /> }],
 }
 
 /** Loads the signed-in user, then shows only the routes their role may use. */

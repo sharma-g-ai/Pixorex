@@ -17,17 +17,17 @@ import 'photo_set_screen_test.dart' show FakePhotoSource, jpeg;
 import 'review_screen_test.dart' show valve;
 import 'scan_repository_test.dart' show scanJson;
 
-Map<String, dynamic> scanRow(String type, String processing, String review, {int attempts = 1}) =>
+Map<String, dynamic> scanRow(String type, String processing, String? review, {int attempts = 1}) =>
     row(type, processing, review)..['attempts_used'] = attempts;
 
 /// My Scans and the calls made from it.
 class ScansApi {
   List<Map<String, dynamic>> items = [
-    scanRow('Paint Label', 'failed', 'draft'),
-    scanRow('Chemical Label', 'retake_required', 'draft', attempts: 3),
-    scanRow('Control Valve', 'ready_to_review', 'draft'),
-    scanRow('AC Generator', 'extracting', 'draft', attempts: 2),
-    scanRow('HVAC Chiller', 'ready_to_review', 'approved'),
+    scanRow('Paint Label', 'failed', null),
+    scanRow('Chemical Label', 'retake_required', null, attempts: 3),
+    scanRow('Control Valve', 'ready_to_review', null),
+    scanRow('AC Generator', 'extracting', null, attempts: 2),
+    scanRow('HVAC Chiller', 'ready_to_review', 'submitted'),
   ];
   final queries = <Map<String, String>>[];
   final posts = <String>[];
@@ -98,9 +98,9 @@ void main() {
   testWidgets('GIVEN scans taken at different times THEN each row shows its own scan time', (t) async {
     final api = ScansApi()
       ..items = [
-        scanRow('Paint Label', 'ready_to_review', 'approved')..['captured_at'] = DateTime(2026, 10, 1, 10, 30).toUtc().toIso8601String(),
-        scanRow('Chemical Label', 'ready_to_review', 'approved')..['captured_at'] = DateTime(2026, 10, 1, 10, 32, 7).toUtc().toIso8601String(),
-        scanRow('Control Valve', 'ready_to_review', 'approved')..['captured_at'] = null, // an older server
+        scanRow('Paint Label', 'ready_to_review', 'submitted')..['captured_at'] = DateTime(2026, 10, 1, 10, 30).toUtc().toIso8601String(),
+        scanRow('Chemical Label', 'ready_to_review', 'submitted')..['captured_at'] = DateTime(2026, 10, 1, 10, 32, 7).toUtc().toIso8601String(),
+        scanRow('Control Valve', 'ready_to_review', 'submitted')..['captured_at'] = null, // an older server
       ];
     await pumpMyScans(t, api: api);
     expect(find.text('Scanned 1 Oct 10:30:00'), findsOneWidget);
@@ -156,20 +156,39 @@ void main() {
   });
 
   testWidgets('GIVEN a scan being read WHEN the worker finishes THEN the list updates by itself', (t) async {
-    final api = ScansApi()..items = [scanRow('Motor Nameplate', 'extracting', 'draft')];
+    final api = ScansApi()..items = [scanRow('Motor Nameplate', 'extracting', null)];
     await pumpMyScans(t, api: api);
     expect(find.text('Extracting'), findsOneWidget);
     expect(find.text('Retry (2 left)'), findsNothing);
 
-    api.items = [scanRow('Motor Nameplate', 'failed', 'draft')]; // the worker gave up
+    api.items = [scanRow('Motor Nameplate', 'failed', null)]; // the worker gave up
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
     expect(find.text('Extraction failed'), findsOneWidget);
     expect(find.text('Retry (2 left)'), findsOneWidget);
   });
 
+  testWidgets('GIVEN Needs action WHEN a retried scan has been read THEN it comes back by itself', (t) async {
+    final api = ScansApi()..items = [scanRow('Motor Nameplate', 'failed', null)];
+    await pumpMyScans(t, api: api, tab: 'needs_action');
+    api.items = []; // being read: the API no longer lists it under Needs action
+    await t.tap(find.text('Retry (2 left)'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('Motor Nameplate'), findsNothing);
+
+    api.items = [scanRow('Motor Nameplate', 'ready_to_review', null)];
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    expect(find.text('Motor Nameplate'), findsOneWidget);
+
+    final asked = api.queries.length;
+    await t.pump(const Duration(seconds: 20));
+    expect(api.queries.length, asked); // and then it stops asking
+  });
+
   testWidgets('GIVEN nothing is being read WHEN time passes THEN the list is not asked again', (t) async {
-    final api = ScansApi()..items = [scanRow('Motor Nameplate', 'ready_to_review', 'approved')];
+    final api = ScansApi()..items = [scanRow('Motor Nameplate', 'ready_to_review', 'submitted')];
     await pumpMyScans(t, api: api);
     final asked = api.queries.length;
     await t.pump(const Duration(seconds: 20));
@@ -188,78 +207,38 @@ void main() {
     expect(LocationPick.at(tree, 'gone').nodeIds, ['Plant 04']);
   });
 
-  group('type mismatch and discard (design 54, 55)', () {
-    Map<String, dynamic> mismatched() => valve()
-      ..['latest_attempt'] = {
-        'attempt_no': 1,
-        'trigger': 'first',
-        'status': 'succeeded',
-        'detected_label': 'Air conditioner remote control',
-        'suggested_type_id': 't-Other',
-        'suggestion_confidence': 0.9,
-      };
-
-    Future<List<String>> openMismatch(WidgetTester t) async {
-      t.view.physicalSize = const Size(1170, 2532);
-      t.view.devicePixelRatio = 3;
-      addTearDown(t.view.reset);
-      final calls = <String>[];
-      var scan = mismatched();
-      final rig = Rig((r) async {
-        final p = r.url.path;
-        if (p.endsWith('/me')) return json(meJson());
-        if (p.endsWith('/me/scans')) {
-          return json({'items': [scanRow('Control Valve V-071', 'ready_to_review', 'draft')..['scan_id'] = 's1'], 'page': {'next_cursor': null}});
-        }
-        if (p.endsWith('/equipment-types')) return json(typesPage(['Other', 'Control Valve V-071']));
-        if (r.method == 'POST') {
-          calls.add('${p.replaceFirst('/api/v1', '')} ${(r as http.Request).body}');
-          if (p.endsWith('/re-extract')) scan = valve(processing: 'extracting');
-          return http.Response('', p.endsWith('/discard') ? 204 : 202);
-        }
-        return json(scan);
-      });
-      await rig.session.signIn(loginHint: 'j@x.co');
-      await t.pumpWidget(MaterialApp(home: MyScansScreen(scans: ScanRepository(rig.api), unitName: 'PPG Plant 04', clock: () => now)));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Control Valve V-071'));
-      await t.pumpAndSettle();
-      return calls;
-    }
-
-    testWidgets('GIVEN another type was read WHEN the scan opens THEN the choice is offered', (t) async {
-      final calls = await openMismatch(t);
-      expect(find.text('Type mismatch'), findsOneWidget);
-      expect(find.textContaining('Image appears to be: Air conditioner remote control.', findRichText: true), findsOneWidget);
-      expect(find.textContaining('You selected: Control Valve V-071.'), findsOneWidget);
-      expect(find.textContaining('Suggested type: Other.'), findsOneWidget);
-
-      await t.tap(find.text('Re-extract as Other'));
-      await t.pump(const Duration(milliseconds: 500));
-      expect(calls.single, startsWith('/scans/s1/re-extract'));
-      expect(jsonDecode(calls.single.split(' ').skip(1).join(' ')), {'equipment_type_id': 't-Other'});
-      expect(find.text('Reading the label…'), findsOneWidget);
+  testWidgets('GIVEN an unsubmitted scan WHEN Discard is confirmed from the menu THEN it is discarded and My Scans says so', (t) async {
+    t.view.physicalSize = const Size(1170, 2532);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final calls = <String>[];
+    final rig = Rig((r) async {
+      final p = r.url.path;
+      if (p.endsWith('/me')) return json(meJson());
+      if (p.endsWith('/me/scans')) {
+        return json({'items': [scanRow('Control Valve V-071', 'ready_to_review', null)..['scan_id'] = 's1'], 'page': {'next_cursor': null}});
+      }
+      if (r.method == 'POST') {
+        calls.add(p.replaceFirst('/api/v1', ''));
+        return http.Response('', 204);
+      }
+      return json(valve());
     });
-
-    testWidgets('GIVEN the mismatch WHEN Keep results THEN the review stays as read', (t) async {
-      final calls = await openMismatch(t);
-      await t.tap(find.text('Keep results'));
-      await t.pumpAndSettle();
-      expect(calls, isEmpty);
-      expect(find.text('Low confidence · 42%'), findsOneWidget);
-    });
-
-    testWidgets('GIVEN the mismatch WHEN Discard is confirmed THEN the scan is discarded and My Scans says so', (t) async {
-      final calls = await openMismatch(t);
-      await t.tap(find.text('Discard'));
-      await t.pumpAndSettle();
-      expect(find.text('Discard Control Valve V-071?'), findsOneWidget);
-      expect(find.text("It's removed from My Scans and can't be recovered. Nothing is sent to the reviewer."), findsOneWidget);
-      await t.tap(find.text('Discard scan'));
-      await t.pumpAndSettle();
-      expect(calls.single, startsWith('/scans/s1/discard'));
-      expect(find.text('Control Valve V-071 discarded'), findsOneWidget);
-    });
+    await rig.session.signIn(loginHint: 'j@x.co');
+    await t.pumpWidget(MaterialApp(home: MyScansScreen(scans: ScanRepository(rig.api), unitName: 'PPG Plant 04', clock: () => now)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Control Valve V-071'));
+    await t.pumpAndSettle();
+    expect(find.text('Type mismatch'), findsNothing); // no type mismatch any more (15 Dec 2026)
+    await t.tap(find.byTooltip('More'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Discard scan'));
+    await t.pumpAndSettle();
+    expect(find.text('Discard Control Valve V-071?'), findsOneWidget);
+    await t.tap(find.text('Discard scan').last);
+    await t.pumpAndSettle();
+    expect(calls.single, '/scans/s1/discard');
+    expect(find.text('Control Valve V-071 discarded'), findsOneWidget);
   });
 
   testWidgets('GIVEN a scan out of tries WHEN retaken through the app THEN the new scan replaces it', (t) async {
@@ -276,7 +255,7 @@ void main() {
       final p = r.url.path;
       if (p.endsWith('/me')) return json(meJson());
       if (p.endsWith('/me/scans')) {
-        return json({'items': [scanRow('Motor Nameplate', 'retake_required', 'draft', attempts: 3)..['scan_id'] = 'old-1'], 'page': {'next_cursor': null}});
+        return json({'items': [scanRow('Motor Nameplate', 'retake_required', null, attempts: 3)..['scan_id'] = 'old-1'], 'page': {'next_cursor': null}});
       }
       if (p.endsWith('/equipment-types')) return json(typesPage(['Motor Nameplate']));
       if (p.endsWith('/locations/published')) return json(treeJson);
@@ -297,7 +276,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('New scan · retake'), findsOneWidget);
     expect(find.textContaining('The unreadable Motor Nameplate is closed and kept with its history'), findsOneWidget);
-    expect(find.text('Equipment type · Motor Nameplate (same as the scan it replaces)'), findsOneWidget);
+    expect(find.textContaining('Equipment type'), findsNothing); // no type note: the unit's type
 
     await t.tap(find.byKey(const Key('shutter')));
     await t.pumpAndSettle();
@@ -310,7 +289,7 @@ void main() {
     await t.pumpAndSettle();
     expect(created.single['retake_of_scan_id'], 'old-1');
     expect(created.single['location_node_id'], 'Bin 07');
-    expect(created.single['equipment_type_id'], 't-Motor Nameplate');
+    expect(created.single.containsKey('equipment_type_id'), isFalse); // the unit's current type
     expect(find.text('New scan created · old one closed'), findsOneWidget);
     expect(find.text('My Scans'), findsWidgets); // back where the retake started
   });

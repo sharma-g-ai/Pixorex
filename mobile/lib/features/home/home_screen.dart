@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,10 +7,7 @@ import '../../core/theme.dart';
 import '../../widgets/auth_widgets.dart';
 import '../auth/me.dart';
 import '../auth/session_controller.dart';
-import '../review/batch_screen.dart';
-import '../review/delegated_models.dart';
 import '../scan/scan_models.dart';
-import '../scan/rejection_screens.dart';
 import '../scan/review_screen.dart';
 import '../scan/scan_details_screen.dart';
 import '../scan/scan_repository.dart';
@@ -25,12 +20,9 @@ typedef OpenMyScans = Future<void> Function({String? tab});
 /// Signed-in shell: Home (design 13/14), My Scans (opened as its own page) and Profile
 /// (design 15, sign-out part). The offline Queue tab comes with the offline work.
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.scans, this.onNewScan, this.onMyScans, this.onRetake});
+  const HomeShell({super.key, required this.scans, this.onNewScan, this.onMyScans});
   final ScanRepository scans;
   final OpenMyScans? onMyScans;
-
-  /// Replaces a scan by a new one (design 65, 71); true once sent.
-  final Future<bool> Function(MyScan old)? onRetake;
 
   /// Opens New scan (design 30) and completes when the technician comes back;
   /// Home then reloads. The green button is hidden when this is null.
@@ -73,7 +65,6 @@ class _HomeShellState extends State<HomeShell> {
                 scans: widget.scans,
                 onNewScan: widget.onNewScan == null ? null : _newScan,
                 onMyScans: widget.onMyScans == null ? null : _myScans,
-                onRetake: widget.onRetake,
               ) : _Profile(me)),
       ]),
       floatingActionButton: _tab == 0 && widget.onNewScan != null
@@ -165,11 +156,10 @@ class HomeData {
 }
 
 class HomeTab extends StatefulWidget {
-  const HomeTab({super.key, required this.scans, this.onNewScan, this.onMyScans, this.onRetake, this.clock = DateTime.now});
+  const HomeTab({super.key, required this.scans, this.onNewScan, this.onMyScans, this.clock = DateTime.now});
   final ScanRepository scans;
   final VoidCallback? onNewScan;
   final OpenMyScans? onMyScans;
-  final Future<bool> Function(MyScan old)? onRetake;
   final DateTime Function() clock;
 
   @override
@@ -180,36 +170,13 @@ class _HomeTabState extends State<HomeTab> {
   HomeData? _data;
   String? _error;
 
-  /// Batches a BU Admin gave me to review (contract 3.15). No push: read when Home opens
-  /// or is pulled down. Loaded on its own, so a problem here never hides the rest of Home.
-  List<ReviewBatch> _batches = const [];
-
   @override
   void initState() {
     super.initState();
     _load();
   }
 
-  Future<void> _loadBatches() async {
-    try {
-      final batches = await widget.scans.myReviewBatches();
-      if (mounted) setState(() => _batches = batches);
-    } on ApiException {
-      // Keep what was shown; the card is extra, not the point of Home.
-    } on TypeError {
-      // A reply that doesn't match the contract: show no card rather than a red screen.
-    }
-  }
-
-  Future<void> _openBatch(ReviewBatch b) async {
-    await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => BatchScreen(scans: widget.scans, batchId: b.batchId, batchNo: b.batchNo),
-    ));
-    if (mounted) await _load();
-  }
-
   Future<void> _load() async {
-    unawaited(_loadBatches());
     try {
       final r = await Future.wait([
         widget.scans.myScans(tab: 'needs_action', limit: 100),
@@ -229,9 +196,8 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
-  /// Opens the scan; after it is sent for review, says so and reloads (design 62).
+  /// Opens the scan; after it is submitted, says so and reloads (design 62).
   Future<void> _open(MyScan s) async {
-    if (s.reviewStatus == 'rejected') return _openRejected(s);
     if (s.opensDetails) {
       await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ScanDetailsScreen(scans: widget.scans, scan: s)));
       return;
@@ -241,28 +207,8 @@ class _HomeTabState extends State<HomeTab> {
     ));
     if (!mounted) return;
     if (sent == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${s.equipmentTypeName} sent to reviewer')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${s.equipmentTypeName} submitted')));
     }
-    await _load();
-  }
-
-  /// Design 68-73, as from My Scans.
-  Future<void> _openRejected(MyScan s) async {
-    final done = await Navigator.of(context).push<RejectionOutcome>(MaterialPageRoute(
-      builder: (_) => RejectionNoticeScreen(
-        scans: widget.scans,
-        scanId: s.scanId,
-        onRetake: widget.onRetake == null ? null : () => widget.onRetake!(s),
-        clock: widget.clock,
-      ),
-    ));
-    if (!mounted) return;
-    final text = switch (done) {
-      RejectionOutcome.resubmitted => '${s.equipmentTypeName} resubmitted to ${s.reviewerName ?? 'the reviewer'}',
-      RejectionOutcome.retaken => 'New scan submitted · rejected scan closed',
-      null => null,
-    };
-    if (text != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     await _load();
   }
 
@@ -290,16 +236,7 @@ class _HomeTabState extends State<HomeTab> {
     );
   }
 
-  /// Design T 74 entry: one row per batch with its progress and who gave it.
-  List<Widget> _toReview() => [
-        for (final b in _batches) ...[
-          _ReviewCard(batch: b, onOpen: () => _openBatch(b)),
-          const SizedBox(height: 16),
-        ],
-      ];
-
   List<Widget> _firstTime(String firstName) => [
-        ..._toReview(),
         Text('Welcome, $firstName', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         const Text("You haven't scanned anything yet. Here's how a scan works:",
@@ -313,17 +250,15 @@ class _HomeTabState extends State<HomeTab> {
       ];
 
   static const _steps = [
-    ('Pick the equipment type', 'Choose what you\'re scanning — only types set up for your unit are listed.'),
-    ('Photograph the nameplate', 'Fill the frame and hold steady. Add a second photo for worn text.'),
+    ('Photograph the label', 'Fill the frame and hold steady. Add a second photo for worn text.'),
     ('Confirm the location', 'Pick the shop, bin and sub-bin, then submit. We remember it for next time.'),
-    ('Check it in My Scans', 'Text is read in the background. Review anything flagged before it goes to a reviewer.'),
+    ('Check it in My Scans', 'Text is read in the background. Check anything flagged, then submit it.'),
   ];
 
   List<Widget> _returning(HomeData d) {
     final needs = d.needsAction;
-    final review = needs.where((s) => s.reviewStatus == 'draft' && s.processingStatus == 'ready_to_review').length;
-    final rejected = needs.where((s) => s.reviewStatus == 'rejected').length;
-    final failed = needs.length - review - rejected;
+    final review = needs.where((s) => s.processingStatus == 'ready_to_review').length;
+    final failed = needs.length - review;
     final now = widget.clock();
     return [
       if (needs.isNotEmpty) ...[
@@ -332,15 +267,12 @@ class _HomeTabState extends State<HomeTab> {
           count: needs.length,
           title: '${needs.length} scan${needs.length == 1 ? '' : 's'} need${needs.length == 1 ? 's' : ''} your action',
           detail: [
-            if (review > 0) '$review to review',
-            if (rejected > 0) '$rejected rejected',
+            if (review > 0) '$review to check',
             if (failed > 0) '$failed failed',
           ].join(' · '),
         ),
         const SizedBox(height: 10),
       ],
-      // Design T 14: the batch card sits under "needs your action".
-      ..._toReview(),
       const SizedBox(height: 6),
       Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
         const Expanded(child: Text('Today', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
@@ -350,10 +282,9 @@ class _HomeTabState extends State<HomeTab> {
       Row(children: [
         _Stat('${d.today.length}', 'Scanned', Brand.ink),
         const SizedBox(width: 8),
-        _Stat('${d.today.where((s) => const {'waiting_for_approval', 'approved', 'rejected'}.contains(s.reviewStatus)).length}',
-            'Submitted', Brand.navy),
+        _Stat('${d.today.where((s) => s.reviewStatus == 'submitted').length}', 'Submitted', const Color(0xFF2C7A30)),
         const SizedBox(width: 8),
-        _Stat('${d.today.where((s) => s.reviewStatus == 'approved').length}', 'Approved', const Color(0xFF2C7A30)),
+        _Stat('${d.today.where((s) => s.reviewStatus == null).length}', 'Not submitted', Brand.navy),
       ]),
       const SizedBox(height: 16),
       Row(children: [
@@ -423,52 +354,6 @@ class ScanRow extends StatelessWidget {
       ]),
     );
     return onTap == null ? row : GestureDetector(onTap: onTap, child: row);
-  }
-}
-
-/// Design T 14: "12 scans to review for R. Kowalski" / "Batch B-13 · from other technicians".
-/// A finished batch stays here only while the admin changed a decision I haven't seen (T 77).
-class _ReviewCard extends StatelessWidget {
-  const _ReviewCard({required this.batch, required this.onOpen});
-  final ReviewBatch batch;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final b = batch;
-    final onlyChange = b.openCount == 0 && b.overriddenUnseenCount > 0;
-    return Material(
-      key: Key('batch-${b.batchId}'),
-      color: const Color(0xFFEDEEFB),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: Color(0xFFC9CCF2), width: 1.5),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(children: [
-            CircleAvatar(
-              radius: 15,
-              backgroundColor: onlyChange ? Brand.error : Brand.navy,
-              child: Icon(onlyChange ? Icons.error_outline : Icons.fact_check_outlined, color: Colors.white, size: 17),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(onlyChange ? b.changedText : b.toReviewText,
-                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Brand.navyDeep)),
-                Text(onlyChange ? 'Batch ${b.batchNo} · tap to see why' : 'Batch ${b.batchNo} · from other technicians',
-                    style: const TextStyle(fontSize: 12, color: Brand.navyDeep)),
-              ]),
-            ),
-            const Icon(Icons.chevron_right, color: Brand.navy),
-          ]),
-        ),
-      ),
-    );
   }
 }
 

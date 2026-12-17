@@ -88,7 +88,7 @@ export interface components {
             }[];
         };
         /**
-         * @description user_unit_role.role (V3 Domain 1). A field_technician holding an active review assignment acts as delegated_technician for that scan.
+         * @description user_unit_role.role (V3 Domain 1).
          * @enum {string}
          */
         Role: "enterprise_admin" | "bu_admin" | "field_technician";

@@ -337,7 +337,7 @@ export interface paths {
          * Remove a technician from a unit
          * @description Contract ref 1.19 in the API Contracts doc.
          *
-         *     Sets user_unit_role.removed_at and revokes the user's sessions for that unit (checked within 60 s). Open review_assignment rows become removed (user_removed), so those scans return to the BU Admin queue. Scans and decisions keep their name. Audit (users). Screen BU 27.
+         *     Sets user_unit_role.removed_at and revokes the user's sessions for that unit (checked within 60 s). Their scans keep their name. Audit (users). Screen BU 27.
          */
         post: operations["removeTechnician"];
         delete?: never;
@@ -406,9 +406,6 @@ export interface components {
             name: string;
             facility_name: string;
             bu_admin: components["schemas"]["UserRef"];
-            waiting_count?: number;
-            escalated_count?: number;
-            delegated_count?: number;
             /** @description Technicians of the unit (canvas EA 03 card, EA 25-28). */
             technician_count?: number;
             /** @description Scans captured in the unit since the 1st of this month (UTC). */
@@ -451,7 +448,6 @@ export interface components {
             sign_in_locked_until: string | null;
             units: components["schemas"]["UnitRef"][];
             scans_this_month: number;
-            active_batch_no: string | null;
             /** Format: date-time */
             last_active_at: string | null;
         };

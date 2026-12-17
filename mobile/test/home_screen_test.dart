@@ -14,7 +14,7 @@ import 'auth_flow_test.dart' show Rig, json, meJson, problem;
 
 final now = DateTime(2026, 10, 1, 12); // a Thursday
 
-Map<String, dynamic> row(String type, String processing, String review, {int minAgo = 5, String place = 'Bin 07'}) => {
+Map<String, dynamic> row(String type, String processing, String? review, {int minAgo = 5, String place = 'Bin 07'}) => {
       'scan_id': 's-$type',
       'record_no': 'REC-1',
       'equipment_type_name': type,
@@ -22,7 +22,6 @@ Map<String, dynamic> row(String type, String processing, String review, {int min
       'processing_status': processing,
       'review_status': review,
       'attempts_used': 1,
-      'reject_category': null,
       'updated_at': now.subtract(Duration(minutes: minAgo)).toUtc().toIso8601String(),
       // Taken 20 minutes before the last update: a scan's own time, apart from updated_at.
       'captured_at': now.subtract(Duration(minutes: minAgo + 20)).toUtc().toIso8601String(),
@@ -77,14 +76,13 @@ void main() {
       expect(initials('Jorge  Martinez'), 'JM');
     });
     test('status pills follow review status first, then processing', () {
-      expect(ScanStatusLook.of('ready_to_review', 'draft').label, 'Check & submit'); // the technician's step
-      expect(ScanStatusLook.of('ready_to_review', 'draft').needsAction, isTrue);
-      expect(ScanStatusLook.of('failed', 'draft').label, 'Extraction failed');
-      expect(ScanStatusLook.of('retake_required', 'draft').label, 'Retake needed');
-      expect(ScanStatusLook.of('extracting', 'draft').label, 'Extracting');
-      expect(ScanStatusLook.of('ready_to_review', 'waiting_for_approval').label, 'Submitted');
-      expect(ScanStatusLook.of('ready_to_review', 'rejected').label, 'Rejected');
-      expect(ScanStatusLook.of('ready_to_review', 'approved').needsAction, isFalse);
+      expect(ScanStatusLook.of('ready_to_review', null).label, 'Check & submit'); // the technician's step
+      expect(ScanStatusLook.of('ready_to_review', null).needsAction, isTrue);
+      expect(ScanStatusLook.of('failed', null).label, 'Extraction failed');
+      expect(ScanStatusLook.of('retake_required', null).label, 'Retake needed');
+      expect(ScanStatusLook.of('extracting', null).label, 'Extracting');
+      expect(ScanStatusLook.of('ready_to_review', 'submitted').label, 'Submitted');
+      expect(ScanStatusLook.of('ready_to_review', 'submitted').needsAction, isFalse);
     });
   });
 
@@ -93,7 +91,7 @@ void main() {
       var started = 0;
       await pumpHome(t, homeApi(), onNewScan: () => started++);
       expect(find.text('Welcome, Jorge'), findsOneWidget);
-      expect(find.text('Pick the equipment type'), findsOneWidget);
+      expect(find.text('Photograph the label'), findsOneWidget);
       expect(find.text('Check it in My Scans'), findsOneWidget);
       await t.tap(find.text('Start your first scan'));
       expect(started, 1);
@@ -109,33 +107,34 @@ void main() {
         t,
         homeApi(
           needs: [
-            row('A', 'ready_to_review', 'draft'),
-            row('B', 'ready_to_review', 'draft'),
-            row('C', 'ready_to_review', 'rejected'),
-            row('D', 'failed', 'draft'),
+            row('A', 'ready_to_review', null),
+            row('B', 'ready_to_review', null),
+            row('D', 'failed', null),
           ],
           today: [
-            row('A', 'extracting', 'draft'),
-            row('B', 'ready_to_review', 'waiting_for_approval'),
-            row('C', 'ready_to_review', 'approved'),
+            row('A', 'extracting', null),
+            row('B', 'ready_to_review', 'submitted'),
+            row('C', 'ready_to_review', 'submitted'),
           ],
           latest: [
-            row('AC Generator Nameplate', 'extracting', 'draft', minAgo: 4),
-            row('HVAC Chiller Nameplate', 'ready_to_review', 'approved', minAgo: 60, place: 'Bin 09'),
+            row('AC Generator Nameplate', 'extracting', null, minAgo: 4),
+            row('HVAC Chiller Nameplate', 'ready_to_review', 'submitted', minAgo: 60, place: 'Bin 09'),
           ],
         ),
       );
-      expect(find.text('4 scans need your action'), findsOneWidget);
-      expect(find.text('2 to review · 1 rejected · 1 failed'), findsOneWidget);
+      expect(find.text('3 scans need your action'), findsOneWidget);
+      expect(find.text('2 to check · 1 failed'), findsOneWidget);
       expect(find.text('Thu 1 Oct'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget); // scanned today
-      expect(find.text('2'), findsOneWidget); // submitted (waiting + approved)
-      expect(find.text('1'), findsOneWidget); // approved
+      expect(find.text('3'), findsNWidgets(2)); // the action count and scanned today
+      expect(find.text('2'), findsOneWidget); // submitted
+      expect(find.text('1'), findsOneWidget); // not submitted yet
       expect(find.text('AC Generator Nameplate'), findsOneWidget);
       expect(find.text('REC-1 · Bin 07'), findsOneWidget);
       expect(find.text('REC-1 · Bin 09'), findsOneWidget);
       expect(find.text('Extracting'), findsOneWidget);
-      expect(find.text('Approved'), findsWidgets);
+      expect(find.text('Not submitted'), findsOneWidget);
+      expect(find.text('Submitted'), findsNWidgets(2)); // the count and the latest scan
+      expect(find.textContaining('Approved'), findsNothing);
 
       final asked = rig.calls.where((c) => c.endsWith('/me/scans'));
       expect(asked, hasLength(3));

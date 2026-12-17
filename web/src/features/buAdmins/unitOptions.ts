@@ -47,14 +47,12 @@ export function editOptions(
   })
 }
 
-/** Remove: the units this BU Admin runs, with what is waiting there. */
+/** Remove: the units this BU Admin runs, with how busy each is. */
 export function removeOptions(admin: BuAdmin, units: BusinessUnit[]): UnitOption[] {
   return admin.units.map((own) => {
     const unit = units.find((u) => u.bu_id === own.bu_id)
-    const waiting = unit?.waiting_count ?? 0
-    const delegated = unit?.delegated_count ?? 0
-    const parts = [`${waiting} waiting ${waiting === 1 ? 'scan' : 'scans'}`]
-    if (delegated > 0) parts.push(`${delegated} delegated`)
-    return { bu_id: own.bu_id, name: own.name, note: parts.join(' · ') }
+    const scans = unit?.scans_this_month ?? 0
+    const note = `${scans} ${scans === 1 ? 'scan' : 'scans'} this month`
+    return { bu_id: own.bu_id, name: own.name, note }
   })
 }

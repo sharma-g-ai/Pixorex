@@ -9,7 +9,7 @@ interface PageHeaderProps {
 }
 
 /** The white bar at the top of every page (canvas: 72 px header). */
-export function PageHeader({ title,  actions }: PageHeaderProps) {
+export function PageHeader({ title, actions }: PageHeaderProps) {
   const extras = useContext(HeaderExtrasContext)
   return (
     <header className="flex h-18 shrink-0 items-center gap-4 border-b border-line bg-surface px-8">

@@ -50,6 +50,7 @@ describe('field form', () => {
       data_type: 'dropdown',
       options: ['Flammable', 'Toxic'],
       is_required: true,
+      is_primary_key: false,
       description: null,
       flag_below_confidence: 0.9,
     })
@@ -73,6 +74,32 @@ describe('field form', () => {
     const body = formToField({ ...fieldToForm(), label: 'Model' })
     expect(body).not.toHaveProperty('is_critical')
     expect(body).not.toHaveProperty('format_rule')
+  })
+})
+
+describe('count scans by this field', () => {
+  it('GIVEN the tick box on an optional field THEN it is sent as required', () => {
+    const body = formToField({
+      ...fieldToForm(),
+      label: 'Batch No',
+      is_required: false,
+      is_primary_key: true,
+    })
+    expect(body).toMatchObject({ is_required: true, is_primary_key: true })
+  })
+
+  it('GIVEN a date field THEN scans cannot be counted by it', () => {
+    const result = fieldFormSchema.safeParse({
+      ...fieldToForm(),
+      label: 'Made on',
+      data_type: 'date',
+      is_primary_key: true,
+    })
+    expect(result.error?.issues[0]?.message).toBe('Only a Text or Number field can be counted by.')
+  })
+
+  it('GIVEN an existing count field THEN the form starts ticked', () => {
+    expect(fieldToForm(field({ is_primary_key: true })).is_primary_key).toBe(true)
   })
 })
 

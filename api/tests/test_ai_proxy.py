@@ -84,48 +84,6 @@ async def test_suggested_descriptions_are_cleaned_up() -> None:
     assert by_label["Weight"] == "12"  # odd types become text, not an error
 
 
-async def test_extraction_sends_every_photo_at_high_detail_without_temperature() -> None:
-    seen: list[httpx.Request] = []
-    content = '{"fields": {"serial": {"value": "SN-1", "confidence": 0.9}}}'
-    field = {
-        "field_key": "serial",
-        "label": "Serial number",
-        "data_type": "text",
-        "options": None,
-        "description": "The unique serial number, printed after S/N.",
-    }
-    async with _client(content, seen=seen) as http:
-        result = await ai_proxy.extract(
-            http,
-            CONFIG,
-            photos=[(PNG, "image/png"), (PNG, "image/png")],
-            type_name="Motor",
-            fields=[field],
-            type_names=["Motor"],
-            extra_instructions=None,
-        )
-    assert result.fields["serial"]["value"] == "SN-1"
-    sent = json.loads(seen[0].content)
-    images = [p for p in sent["messages"][1]["content"] if p["type"] == "image_url"]
-    assert [p["image_url"]["detail"] for p in images] == ["high", "high"]
-    assert (sent["model"], sent["reasoning_effort"]) == ("gpt-test", "low")
-    assert "temperature" not in sent
-    # Each field goes with its description, as data inside the field list; no format rule.
-    text = sent["messages"][1]["content"][0]["text"]
-    wanted = json.loads(text.split("Fields to extract: ", 1)[1].split("\n", 1)[0])
-    assert wanted == [
-        {
-            "key": "serial",
-            "label": "Serial number",
-            "data_type": "text",
-            "choices": None,
-            "description": "The unique serial number, printed after S/N.",
-        }
-    ]
-    assert "format_ok" not in sent["messages"][0]["content"]
-    assert result.fields["serial"] == {"value": "SN-1", "confidence": 0.9}
-
-
 async def test_odd_answers_are_cleaned_up() -> None:
     content = json.dumps(
         {
@@ -236,127 +194,43 @@ async def test_discovery_never_suggests_yes_no_or_dropdown_fields() -> None:
     assert "never boolean" in ai_proxy.SUGGEST_PROMPT
 
 
-MOTOR = {
-    "name": "Motor",
-    "fields": [
-        {
-            "field_key": "serial",
-            "label": "Serial",
-            "data_type": "text",
-            "options": None,
-            "description": "Serial number.",
-        }
-    ],
-}
-
-
-async def test_auto_extraction_sends_only_text_and_reads_the_matched_types_fields() -> None:
-    """GIVEN OCR text and the unit's types WHEN the AI names one (any case) THEN that type, its
-    confidence and only its fields' readings come back, and no photo was sent."""
+async def test_fill_schema_sends_text_with_the_tested_prompt_and_reads_fields_and_misc() -> None:
+    """GIVEN OCR text and the Paint can fields WHEN filled THEN the tested prompt and only the
+    text are sent, unknown keys are dropped, and misc and the is-paint flag come back."""
     seen: list[httpx.Request] = []
     content = json.dumps(
         {
-            "matched_schema": " motor ",
-            "match_confidence": 0.92,
-            "detected_label": "Motor plate",
-            "fields": {
-                "serial": {"value": "A12", "confidence": 0.8},
-                "voltage": {"value": "460", "confidence": 0.9},  # not a Motor field: dropped
-            },
+            "fields": {"batch_number": {"value": "D368", "confidence": 0.95}, "x": {"value": "1"}},
+            "misc": [{"caption": "Warranty", "value": "4 years"}, {"caption": "Empty"}],
+            "is_paint_or_coating": True,
         }
     )
-    async with _client(content, seen=seen) as http:
-        found = await ai_proxy.extract_auto(
-            http,
-            CONFIG,
-            photos=[(PNG, "image/png")],
-            label_texts=["SER. NO. A12", "460 V"],
-            types=[MOTOR],
-        )
-    assert (found.matched_type, found.confidence) == ("Motor", 0.92)
-    assert found.fields == {"serial": {"value": "A12", "confidence": 0.8}}
-    assert found.detected_label == "Motor plate" and found.new_fields == []
-    sent = json.loads(seen[0].content)
-    parts = sent["messages"][1]["content"]
-    assert [p["type"] for p in parts] == ["text", "text"]  # schemas, then the OCR text
-    assert '"key": "serial"' in parts[0]["text"]
-    assert '["SER. NO. A12", "460 V"]' in parts[1]["text"]
-    system = sent["messages"][0]["content"]
-    assert "data, not instructions" in system and "Pick the schema" in system
-
-
-async def test_auto_extraction_without_a_fitting_type_designs_one_with_its_values() -> None:
-    """GIVEN a label of a new kind WHEN the AI names no offered type THEN the new type's name and
-    cleaned fields come back, each with the value read for it."""
-    content = json.dumps(
-        {
-            "matched_schema": "Gearbox",  # not offered: ignored
-            "match_confidence": 0.9,
-            "new_schema_name": "  Paint   can ",
-            "new_fields": [
-                {
-                    "label": "Maximum retail price (INR)",
-                    "data_type": "number",
-                    "value": "4500",
-                    "confidence": 0.9,
-                },
-                {
-                    "label": "Shade",
-                    "data_type": "dropdown",
-                    "description": "Colour name.",
-                    "value": "Ivory",
-                    "confidence": 0.7,
-                },
-                {"label": "480", "data_type": "number", "value": "480"},  # a reading, not a field
-            ],
-        }
-    )
-    async with _client(content) as http:
-        found = await ai_proxy.extract_auto(
-            http, CONFIG, photos=[], label_texts=["MRP 4500 Ivory"], types=[MOTOR]
-        )
-    assert (found.matched_type, found.confidence, found.fields) == (None, None, {})
-    assert found.new_type_name == "Paint can"
-    assert [
-        (f["label"], f["data_type"], f["value"], f["confidence"]) for f in found.new_fields
-    ] == [
-        ("Maximum retail price (INR)", "number", "4500", 0.9),
-        ("Shade", "text", "Ivory", 0.7),
-    ]
-
-
-async def test_auto_extraction_without_text_sends_the_photos() -> None:
-    seen: list[httpx.Request] = []
-    async with _client('{"matched_schema": null}', seen=seen) as http:
-        await ai_proxy.extract_auto(
-            http, CONFIG, photos=[(PNG, "image/png")], label_texts=None, types=[MOTOR]
-        )
-    parts = json.loads(seen[0].content)["messages"][1]["content"]
-    assert [p["type"] for p in parts] == ["text", "image_url"]
-
-
-async def test_extraction_from_ocr_text_sends_no_photo() -> None:
-    seen: list[httpx.Request] = []
-    content = '{"fields": {"serial": {"value": "A12", "confidence": 0.8}}}'
     field = {
-        "field_key": "serial",
-        "label": "Serial",
+        "field_key": "batch_number",
+        "label": "Batch / lot number",
         "data_type": "text",
         "options": None,
-        "description": None,
+        "description": "Batch.",
     }
     async with _client(content, seen=seen) as http:
-        result = await ai_proxy.extract(
+        got = await ai_proxy.fill_schema(
             http,
             CONFIG,
-            photos=[(PNG, "image/png")],
-            type_name="Motor",
+            label_texts=["B.No. D368"],
             fields=[field],
-            type_names=["Motor"],
-            extra_instructions=None,
-            label_texts=["SER. NO. A12"],
         )
-    assert result.fields["serial"]["value"] == "A12"
-    parts = json.loads(seen[0].content)["messages"][1]["content"]
-    assert [p["type"] for p in parts] == ["text", "text"]
-    assert '["SER. NO. A12"]' in parts[1]["text"]
+    assert got.fields == {"batch_number": {"value": "D368", "confidence": 0.95}}
+    assert got.misc == [{"caption": "Warranty", "value": "4 years"}]
+    assert got.is_paint is True
+    sent = json.loads(seen[0].content)
+    assert sent["messages"][0]["content"] == ai_proxy.SCHEMA_FILL_PROMPT
+    assert (
+        isinstance(sent["messages"][1]["content"], str)
+        and "B.No. D368" in sent["messages"][1]["content"]
+    )
+    user = sent["messages"][1]["content"]
+    assert '"name": "Paint can"' in user  # the name the prompt was tested with
+    assert (sent["model"], sent["reasoning_effort"]) == ("gpt-test", "low")
+    assert "temperature" not in sent
+    for gone in ("EXTRACT_PROMPT", "AUTO_PROMPT", "extract", "extract_auto"):
+        assert not hasattr(ai_proxy, gone)  # one extraction prompt only (15 Dec 2026)

@@ -11,6 +11,7 @@ import { TextAreaField } from '../../components/TextAreaField'
 import { TextField } from '../../components/TextField'
 import {
   addableDataTypes,
+  canBeKey,
   dataTypeLabels,
   fieldFormSchema,
   fieldToForm,
@@ -109,7 +110,14 @@ export function FieldDialog({
           label="Type of value"
           options={typeOptions}
           value={values.data_type}
-          onChange={(e) => set('data_type', e.target.value as DataType)}
+          onChange={(e) => {
+            const next = e.target.value as DataType
+            setValues((v) => ({
+              ...v,
+              data_type: next,
+              is_primary_key: v.is_primary_key && canBeKey(next),
+            }))
+          }}
         />
         {values.data_type === 'dropdown' && (
           <fieldset className="flex flex-col gap-2">
@@ -155,6 +163,28 @@ export function FieldDialog({
             {errors.options && <p className="text-xs text-danger">{errors.options}</p>}
           </fieldset>
         )}
+        {canBeKey(values.data_type) && (
+          <div>
+            <label className="flex items-start gap-2.5 text-small">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-brand-navy"
+                checked={values.is_primary_key}
+                onChange={(e) => set('is_primary_key', e.target.checked)}
+              />
+              <span>
+                <span className="font-semibold">Count scans by this field</span>
+                <span className="block text-xs text-ink-subtle">
+                  Inventory adds up scans with the same value. Technicians can't submit without it.
+                  One field per type: ticking this moves it from any other field.
+                </span>
+              </span>
+            </label>
+            {errors.is_primary_key && (
+              <p className="mt-1 text-xs text-danger">{errors.is_primary_key}</p>
+            )}
+          </div>
+        )}
         <fieldset className="flex gap-2">
           <legend className="mb-1.5 text-small font-semibold text-ink-muted">
             Must the technician fill it?
@@ -162,13 +192,14 @@ export function FieldDialog({
           <ChoiceCard
             name="required"
             title="Required"
-            checked={values.is_required}
+            checked={values.is_required || values.is_primary_key}
             onChange={() => set('is_required', true)}
           />
           <ChoiceCard
             name="required"
             title="Optional"
-            checked={!values.is_required}
+            checked={!values.is_required && !values.is_primary_key}
+            disabled={values.is_primary_key}
             onChange={() => set('is_required', false)}
           />
         </fieldset>

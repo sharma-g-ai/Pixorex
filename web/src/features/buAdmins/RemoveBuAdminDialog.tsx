@@ -131,7 +131,7 @@ export function RemoveBuAdminDialog({
           <ChoiceCard
             value="later"
             title="Decide later"
-            description="Their scans that wait over 24 hours come to you until then"
+            description="You can correct their scans until then"
             checked={next === 'later'}
             {...register('next')}
           />

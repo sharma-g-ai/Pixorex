@@ -13,10 +13,10 @@ const unit = (over: Partial<BusinessUnit>): BusinessUnit => ({
 
 const rk = { user_id: 'rk', full_name: 'R. Kowalski' }
 const sa = { user_id: 'sa', full_name: 'S. Alvi' }
-const p04 = unit({ bu_id: 'p04', name: 'Plant 04', bu_admin: rk, escalated_count: 2 })
+const p04 = unit({ bu_id: 'p04', name: 'Plant 04', bu_admin: rk })
 const p05 = unit({ bu_id: 'p05', name: 'Plant 05', bu_admin: rk })
-const p07 = unit({ bu_id: 'p07', name: 'Plant 07', bu_admin: sa, escalated_count: 5 })
-const p11 = unit({ bu_id: 'p11', name: 'Plant 11', bu_admin: null, escalated_count: 1 })
+const p07 = unit({ bu_id: 'p07', name: 'Plant 07', bu_admin: sa })
+const p11 = unit({ bu_id: 'p11', name: 'Plant 11', bu_admin: null })
 const units = [p04, p05, p07, p11]
 
 describe('otherUnitsOfAdmin', () => {
@@ -34,11 +34,11 @@ describe('otherUnitsOfAdmin', () => {
 })
 
 describe('needsYou', () => {
-  it('GIVEN units THEN sums escalations and counts vacant BU Admin seats', () => {
-    expect(needsYou(units)).toEqual({ escalated: 8, withoutBuAdmin: 1 })
+  it('GIVEN units THEN counts vacant BU Admin seats', () => {
+    expect(needsYou(units)).toEqual({ withoutBuAdmin: 1 })
   })
 
   it('GIVEN no units THEN zeros', () => {
-    expect(needsYou([])).toEqual({ escalated: 0, withoutBuAdmin: 0 })
+    expect(needsYou([])).toEqual({ withoutBuAdmin: 0 })
   })
 })

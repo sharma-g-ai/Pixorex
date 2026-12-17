@@ -47,11 +47,6 @@ export function addDays(day: string, days: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-/** The Monday of the current week on the Indian calendar (a week starts Monday 00:00 IST). */
-export function istMonday(d: Date = new Date()): string {
-  return addDays(istDay(d), -istParts(d).weekday)
-}
-
 /** "just now", "14 min ago", "3 h ago", "yesterday", or a date like "2 Oct". */
 export function timeAgo(iso: string, now: Date = new Date()): string {
   const diff = now.getTime() - new Date(iso).getTime()
@@ -86,11 +81,6 @@ export function waitedFor(iso: string, now: Date = new Date()): string {
   if (diff < DAY) return `${Math.floor(diff / HOUR)} h`
   const days = Math.floor(diff / DAY)
   return `${days} ${days === 1 ? 'day' : 'days'}`
-}
-
-/** Whole days since a time (0 for under a day). */
-export function daysSince(iso: string, now: Date = new Date()): number {
-  return Math.floor((now.getTime() - new Date(iso).getTime()) / DAY)
 }
 
 /** An exact time in Indian time: "4 Nov 15:15:42". Used for every timestamp shown. */

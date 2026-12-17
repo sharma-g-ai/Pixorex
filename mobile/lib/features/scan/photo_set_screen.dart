@@ -71,7 +71,7 @@ class _PhotoSetScreenState extends State<PhotoSetScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Discard this scan?'),
         content: const Text(
-            "The photos won't be saved and nothing is sent. You'll go back to the camera with the same equipment type."),
+            "The photos won't be saved and nothing is sent. You'll go back to the camera."),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
           TextButton(
@@ -336,7 +336,7 @@ class AddPhotoScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Row(children: [
-              Expanded(child: Text(draft.type?.name ?? 'Type picked from the label', style: const TextStyle(fontSize: 12, color: CaptureColors.muted))),
+              Expanded(child: Text(draft.type?.name ?? 'Paint label', style: const TextStyle(fontSize: 12, color: CaptureColors.muted))),
               Text('$taken photo${taken == 1 ? '' : 's'} taken', style: const TextStyle(fontSize: 12, color: CaptureColors.muted)),
             ]),
           ),

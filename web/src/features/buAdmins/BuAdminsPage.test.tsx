@@ -25,7 +25,7 @@ const unit = (bu_id: string, name: string, admin: BuAdmin | null): BusinessUnit 
   name,
   facility_name: name,
   bu_admin: admin ? { user_id: admin.user_id, full_name: admin.full_name } : null,
-  waiting_count: 3,
+  scans_this_month: 3,
   locations_status: 'published',
 })
 const units = [

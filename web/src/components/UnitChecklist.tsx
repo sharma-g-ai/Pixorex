@@ -3,7 +3,7 @@ import { ChoiceCard } from './ChoiceCard'
 export interface UnitOption {
   bu_id: string
   name: string
-  /** Grey line under the name, e.g. "No BU Admin" or "23 waiting scans". */
+  /** Grey line under the name, e.g. "No BU Admin" or "23 scans this month". */
   note?: string
   /** Set when the unit can't be picked, e.g. "Already run by S. Alvi". */
   disabledReason?: string

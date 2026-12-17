@@ -19,6 +19,7 @@ from app.services import ai_proxy
 
 DataType = Literal["text", "number", "date", "dropdown", "boolean"]
 DEFAULT_FLAG_BELOW = 0.85
+KEY_TYPES = ("text", "number")  # what the count field may be (migration 0011)
 MAX_DESCRIPTION = 500  # field_definition.description CHECK (migration 0007)
 
 
@@ -32,6 +33,8 @@ class FieldInput(BaseModel):
     is_required: bool
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
     is_unique_in_unit: bool = False
+    # Inventory counts the type's scans per value of this field (change request 14 Dec 2026).
+    is_primary_key: bool = False
     flag_below_confidence: float = Field(default=DEFAULT_FLAG_BELOW, ge=0, le=1)
 
 
@@ -44,6 +47,7 @@ class FieldChange(BaseModel):
     is_required: bool | None = None
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION)
     is_unique_in_unit: bool | None = None
+    is_primary_key: bool | None = None
     flag_below_confidence: float | None = Field(default=None, ge=0, le=1)
 
 
@@ -175,13 +179,19 @@ def _field_values(field: FieldInput) -> dict[str, Any]:
         if len([o for o in options if o]) < 2 or len(set(options)) != len(options) or "" in options:
             raise ProblemError(400, "validation", "A dropdown needs 2 or more different choices.")
     description = (field.description or "").strip() or None
+    if field.is_primary_key and field.data_type not in KEY_TYPES:
+        raise ProblemError(
+            400, "validation", "Only a text or number field can be the one scans are counted by."
+        )
     return {
         "label": label,
         "data_type": field.data_type,
         "options": options,
-        "is_required": field.is_required,
+        # The count field is always required: a scan without it can't be counted.
+        "is_required": field.is_required or field.is_primary_key,
         "description": description,
         "is_unique_in_unit": field.is_unique_in_unit,
+        "is_primary_key": field.is_primary_key,
         "flag_below_confidence": field.flag_below_confidence,
     }
 
@@ -189,6 +199,8 @@ def _field_values(field: FieldInput) -> dict[str, Any]:
 async def _insert_field(session: Session, version_id: UUID, field: FieldInput, origin: str) -> UUID:
     values = _field_values(field)
     taken, last = await repo.keys_and_order(session.conn, version_id)
+    if values["is_primary_key"]:
+        await repo.clear_primary_key(session.conn, version_id)
     try:
         return await repo.add_field(
             session.conn,
@@ -369,7 +381,11 @@ async def change_field(
         raise ProblemError(400, "validation", f"Not a valid value: {fields}.") from None
     if merged.data_type != "dropdown":
         merged.options = None
+    if changes.get("is_required") is False and merged.is_primary_key:
+        raise ProblemError(400, "validation", "The field scans are counted by must stay required.")
     values = _field_values(merged)
+    if values["is_primary_key"] and not current.is_primary_key:
+        await repo.clear_primary_key(session.conn, row["version_id"])
     taken, _ = await repo.keys_and_order(session.conn, row["version_id"])
     key = (
         current.field_key

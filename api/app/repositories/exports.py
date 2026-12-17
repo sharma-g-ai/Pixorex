@@ -20,7 +20,7 @@ def _scan_where(
         params.append(units)
     for key, sql in (
         ("bu_id", "s.bu_id = %s"),
-        ("review_status", "s.review_status = %s"),
+        ("review_status", "coalesce(s.review_status, 'not_submitted') = %s"),
         ("equipment_type_id", "s.equipment_type_id = %s"),
     ):
         if filters.get(key):
@@ -51,15 +51,12 @@ async def scans(
     cur = await conn.execute(
         "SELECT s.id, s.record_no, b.name AS unit, s.location_path_snapshot AS location,"
         " et.name AS equipment_type, tech.full_name AS captured_by, s.captured_at,"
-        " s.review_status, cr.values_json, cd.decision, cd.reject_category,"
-        " decider.full_name AS decided_by, cd.decided_at"
+        " s.review_status, cr.values_json"
         " FROM scan s JOIN business_unit b ON b.id = s.bu_id"
         " JOIN equipment_type et ON et.id = s.equipment_type_id"
         " JOIN app_user tech ON tech.id = s.technician_id"
         " LEFT JOIN LATERAL (SELECT r.* FROM revision r WHERE r.scan_id = s.id"
         "   ORDER BY r.revision_no DESC LIMIT 1) cr ON true"
-        " LEFT JOIN review_decision cd ON cd.revision_id = cr.id AND cd.is_current"
-        " LEFT JOIN app_user decider ON decider.id = cd.decided_by"
         f" WHERE {' AND '.join(where)} ORDER BY s.captured_at DESC, s.id DESC LIMIT %s",
         [*params, limit],
     )

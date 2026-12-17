@@ -7,7 +7,7 @@ from typing import Any
 
 from tests.integration.conftest import Api
 from tests.integration.helpers import BO, DANA, ERIN, TARA, TENANT_A
-from tests.integration.scans import waiting_scan
+from tests.integration.scans import submitted_scan
 from tests.integration.test_s2_identity import P04, P05
 
 
@@ -31,14 +31,14 @@ def _rows(response: Any) -> list[dict[str, str]]:
 
 
 def test_scans_csv_with_every_column_group(api: Api, owner_sql: Any) -> None:
-    scan = waiting_scan(owner_sql, TARA)
+    scan = submitted_scan(owner_sql, TARA)
     rows = _rows(
         _export(
             api,
             BO,
             export_kind="scans",
             filters={"bu_id": P04},
-            options={"columns": ["field_values", "ai_vs_technician", "review_decision"]},
+            options={"columns": ["field_values", "ai_vs_technician"]},
         )
     )
     row = next(r for r in rows if r["Record no"] == scan["record_no"])
@@ -46,14 +46,14 @@ def test_scans_csv_with_every_column_group(api: Api, owner_sql: Any) -> None:
         "Plant 04 — Coatings",
         "Test Pump",
         "T*** T***",  # names are masked (DLP)
-        "waiting_for_approval",
+        "submitted",
     )
     assert (
         row["serial_number"],
         row["serial_number (AI)"],
         row["serial_number (AI confidence)"],
     ) == ("SN-1023", "SN-1O23", "0.41")
-    assert row["Decision"] == ""
+    assert "Decision" not in row  # nobody approves a scan any more
     plain = _rows(_export(api, BO, export_kind="scans"))
     assert "serial_number" not in plain[0] and "Record no" in plain[0]
 
@@ -61,7 +61,7 @@ def test_scans_csv_with_every_column_group(api: Api, owner_sql: Any) -> None:
 def test_scope_follows_d06(api: Api, owner_sql: Any) -> None:
     _problem(_export(api, BO, export_kind="scans", filters={"bu_id": P05}), 403, "forbidden")
     _problem(_export(api, TARA, export_kind="scans"), 403, "forbidden")
-    tara_scan = waiting_scan(owner_sql, TARA)  # Plant 04
+    tara_scan = submitted_scan(owner_sql, TARA)  # Plant 04
     dana_rows = _rows(_export(api, DANA, export_kind="scans"))  # runs P05, technician in P04
     assert tara_scan["record_no"] not in [r["Record no"] for r in dana_rows]
     audit_rows = _rows(_export(api, BO, export_kind="audit_log"))
@@ -145,7 +145,7 @@ def test_photo_links_when_asked_for(api: Api, owner_sql: Any) -> None:
 
     from app.core.storage import StorageConfig
 
-    scan = waiting_scan(owner_sql, TARA)
+    scan = submitted_scan(owner_sql, TARA)
     owner_sql(
         "INSERT INTO scan_photo (tenant_id, scan_id, photo_no, object_key, sha256)"
         " VALUES (%s, %s, 1, %s, repeat('b', 64))",

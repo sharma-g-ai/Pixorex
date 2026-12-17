@@ -14,9 +14,6 @@ vi.mock('../../api/businessUnits', async (importOriginal) => ({
         name: 'PPG Plant 04 — Coatings',
         facility_name: 'Cleveland',
         bu_admin: { user_id: 'rk', full_name: 'R. Kowalski' },
-        waiting_count: 23,
-        escalated_count: 9,
-        delegated_count: 60,
         technician_count: 14,
         scans_this_month: 212,
         locations_status: 'published',
@@ -60,29 +57,6 @@ vi.mock('../../api/buAdmins', () => ({
     ],
   }),
 }))
-const escalationsState = vi.hoisted(() => ({ pending: false }))
-vi.mock('../../api/escalations', () => ({
-  useEscalations: () => ({
-    isPending: escalationsState.pending,
-    items: escalationsState.pending
-      ? []
-      : [
-          {
-            escalation_id: 'e1',
-            scan_id: 's1',
-            record_no: 'REC-90098',
-            bu_id: 'p04',
-            bu_name: 'Plant 04',
-            equipment_type_name: 'Flowserve Pump Nameplate',
-            captured_by_name: 'J. Martinez',
-            reason: 'not_approved_24h',
-            escalated_at: '2026-09-26T12:00:00Z',
-            reminded_at: null,
-            batch_no: null,
-          },
-        ],
-  }),
-}))
 vi.mock('../../api/auditLog', () => ({ useAuditLog: () => ({ items: [], isPending: false }) }))
 
 const page = (path: string) =>
@@ -98,27 +72,19 @@ describe('EA unit page (canvas EA 25)', () => {
   it('GIVEN a unit THEN shows its BU Admin, numbers and links filtered to the unit', () => {
     page('/overview/units/p04')
     expect(screen.getByRole('heading', { name: 'PPG Plant 04 — Coatings' })).toBeInTheDocument()
-    expect(screen.getByText('14 technicians')).toBeInTheDocument()
+    expect(screen.getByText('14')).toBeInTheDocument()
     expect(screen.queryByText(/Overview ›/)).toBeNull()
     expect(screen.getByRole('link', { name: /212\s*scans this month/ })).toHaveAttribute(
       'href',
       '/scans?unit=p04',
     )
     expect(screen.getByText('r.kowalski@ppg.com · also runs Plant 05')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /9\s*over 24 h/ })).toHaveAttribute(
-      'href',
-      '/escalations?unit=p04',
-    )
-    expect(screen.getByText('J. Martinez')).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: /Flowserve Pump Nameplate\s*REC-90098/ }),
-    ).toHaveAttribute('href', '/escalations/s1')
     expect(screen.getByRole('link', { name: /Audit log/ })).toHaveAttribute(
       'href',
       '/audit-log?unit=p04',
     )
-    // The canvas has four tiles; no "in delegated batches" tile.
-    expect(screen.queryByText('in delegated batches')).not.toBeInTheDocument()
+    // There is no approval step, so nothing waits or is escalated.
+    expect(screen.queryByText(/waiting|escalated/i)).toBeNull()
     expect(screen.getByText('Active')).toBeInTheDocument()
     expect(
       within(screen.getByRole('table', { name: 'Recent activity' })).getByText(
@@ -181,10 +147,10 @@ describe('EA unit page: BU Admin card (canvas EA 25)', () => {
 })
 
 describe('EA unit page: no repeated text', () => {
-  it('GIVEN a unit with no BU Admin and no invite THEN there is no 24-hour rule box', () => {
+  it('GIVEN a unit with no BU Admin and no invite THEN no rule box is shown', () => {
     invites.list = []
     page('/overview/units/p12')
-    expect(screen.queryByText(/scans that wait over 24 hours/)).toBeNull()
+    expect(screen.queryByText(/Until someone accepts/)).toBeNull()
     expect(screen.queryByText(/Overview ›/)).toBeNull()
     expect(screen.getByRole('link', { name: '← Back to overview' })).toBeInTheDocument()
   })
@@ -206,15 +172,5 @@ describe('EA unit page: no repeated text', () => {
     expect(screen.getByText('Invite sent to n.shah@ppg.com.')).toBeInTheDocument()
     expect(screen.queryByText(/Until someone accepts/)).toBeNull()
     invites.list = []
-  })
-})
-
-describe('EA unit page: escalated card while loading', () => {
-  it('GIVEN the escalated scans are still loading THEN it says Loading, never "Nothing escalated"', () => {
-    escalationsState.pending = true
-    page('/overview/units/p04')
-    expect(screen.queryByText(/Nothing escalated/)).toBeNull()
-    expect(screen.getAllByText('Loading…').length).toBeGreaterThan(0)
-    escalationsState.pending = false
   })
 })

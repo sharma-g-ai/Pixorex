@@ -1,14 +1,25 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:pixorex_mobile/features/scan/location_pick.dart';
 
-import 'auth_flow_test.dart' show FakeLabelReader, Rig, json, meJson, pumpApp;
+import 'auth_flow_test.dart' show FakeLabelReader, Rig, json, meJson, problem, pumpApp;
 import 'location_screen_test.dart' show treeJson;
 import 'photo_set_screen_test.dart' show FakePhotoSource, jpeg;
 import 'scan_uploader_test.dart' show FakeCaptureApi;
+
+/// Counts the photos ML Kit is asked to read.
+class CountingReader extends FakeLabelReader {
+  int reads = 0;
+  @override
+  Future<String> read(Uint8List jpeg) {
+    reads++;
+    return super.read(jpeg);
+  }
+}
 
 /// Everything the technician app calls in this flow.
 class FlowApi extends FakeCaptureApi {
@@ -104,24 +115,58 @@ void main() {
     expect(find.text('Scan queued — extracting in background'), findsNothing);
   });
 
-  testWidgets('GIVEN the connection drops WHEN Submit is pressed THEN a message, and pressing again sends once',
-      (t) async {
+  testWidgets('GIVEN the connection drops WHEN Submit is pressed THEN New scan is ready at once, '
+      'and the scan is sent once the connection is back', (t) async {
     final (_, api, _) = await openNewScan(t);
     await takeTwoPhotosAndChooseBin05A(t);
     var down = true;
     api.override = (r) => down && r.method == 'PUT' ? throw http.ClientException('down') : null;
 
     await t.tap(find.text('Submit scan'));
-    await t.pumpAndSettle();
-    expect(find.text("Couldn't send the scan. Check your connection and tap Submit scan again."), findsOneWidget);
-    expect(find.text('Choose location'), findsOneWidget); // still here, nothing lost
+    // Not pumpAndSettle: the "Sending" spinner turns until the scan is sent.
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('New scan'), findsOneWidget); // the technician goes on scanning
+    expect(find.text('Choose location'), findsNothing);
+    expect(find.text('Sending 1 scan…'), findsOneWidget); // waiting for a connection, not lost
 
     down = false;
-    await t.tap(find.text('Submit scan'));
+    await t.pump(const Duration(seconds: 3)); // the queue tries again by itself
+    await t.pump();
     await t.pumpAndSettle();
     expect(api.keys.toSet(), hasLength(1)); // same client_capture_id both times
     expect(api.calls.where((c) => c.endsWith('/upload-complete')), hasLength(1));
-    expect(find.text('Scan queued — extracting in background'), findsOneWidget);
+    expect(find.text('Sending 1 scan…'), findsNothing);
+  });
+
+  testWidgets('GIVEN the API refuses a scan WHEN it is sent in the background THEN it stays on screen '
+      'with Retry and Discard, and Discard removes it on the phone and the server', (t) async {
+    final (_, api, _) = await openNewScan(t);
+    await takeTwoPhotosAndChooseBin05A(t);
+    api.override = (r) => r.method == 'PUT' ? problem(422, 'photo-invalid') : null;
+
+    await t.tap(find.text('Submit scan'));
+    await t.pumpAndSettle();
+    expect(find.text("Couldn't send a scan: detail for photo-invalid"), findsOneWidget);
+    await t.pump(const Duration(minutes: 2)); // no retry by itself: it needs the technician
+    expect(api.calls.where((c) => c.startsWith('PUT')), hasLength(1));
+
+    await t.tap(find.text('Discard'));
+    await t.pumpAndSettle();
+    expect(find.textContaining("Couldn't send a scan"), findsNothing);
+    expect(api.calls, contains('POST /scans/scan-1/discard'));
+  });
+
+  testWidgets('GIVEN photos are taken WHEN Next is pressed THEN their labels were already read '
+      'while the technician was still capturing', (t) async {
+    final reader = CountingReader();
+    await openNewScan(t, reader: reader);
+    await takeTwoPhotos(t);
+    expect(reader.reads, 2); // both read before Next
+    await t.tap(find.text('Next · 2 photos'));
+    await t.pumpAndSettle();
+    expect(reader.reads, 2); // not read again
+    expect(find.text('Choose location'), findsOneWidget);
   });
 
   testWidgets('GIVEN a second scan WHEN it reaches the location THEN the last one is pre-selected', (t) async {
@@ -149,11 +194,11 @@ void main() {
     expect(api.capture, isEmpty);
   });
 
-  testWidgets('GIVEN a new scan WHEN on the location screen THEN it says the type comes from the label',
+  testWidgets('GIVEN a new scan WHEN on the location screen THEN it is shown as a paint label',
       (t) async {
     final (_, api, _) = await openNewScan(t);
     await takeTwoPhotosAndChooseBin05A(t);
-    expect(find.text('Type picked from the label'), findsOneWidget);
+    expect(find.text('Paint label'), findsOneWidget);
     expect(api.calls.where((c) => c.contains('equipment-types')), isEmpty); // no type list to load
   });
 

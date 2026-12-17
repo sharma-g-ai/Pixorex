@@ -23,7 +23,7 @@ Built from the Screens column of each operation in `docs/api-contracts.md`. A pr
 | App shell: me, unit context, notifications | EA 03, 24 | 1.1, 3.19–3.21 |
 | **EA-01** Units overview, create, edit | EA 03, 10, 11, 13–18, 25–28, 67, 70–73 | 1.8–1.17 |
 | **EA-02** Locations setup | EA 12, 19, changed by decisions 2026-11-13 (guided flow, see `docs/proposals/location-setup-flow-plan.md`) and 2026-11-16 (the whole setup on one screen: places added in the tree row, kinds on one line, no guide, no kinds page, no Status column, no phone preview; see `STATE.md`) | 2.1–2.8 |
-| **EA-03** Scans and escalations | EA 04–09, 20, 29–50, 68 | 3.4–3.5, 3.8–3.9, 3.16–3.18 |
+| **EA-03** Scans (changed Dec 2026: no escalation or decisions; admins edit directly) | EA 05, 20, 38–50, 68 | 3.4–3.5, 3.18, 3.28 |
 | **EA-04** Audit, export, alerts | EA 21–24, 51–66, 69 | 3.19–3.22, 4.1–4.2 |
 
 ### BU Admin
@@ -34,8 +34,8 @@ Built from the Screens column of each operation in `docs/api-contracts.md`. A pr
 | App shell: me, unit switcher, notifications | BU 03, 04, 28–30 | 1.1–1.2, 1.12, 3.19–3.21 |
 | **BU-01** Staff and invites | BU 25–27 | 1.8–1.11, 1.18–1.19 |
 | **BU-02** Equipment type builder | BU 24 | 2.10–2.20 |
-| **BU-03** Review queue and decision | BU 03, 05, 07, 08, 10, 19–23 | 3.3–3.7 |
-| **BU-04** Delegation console | BU 06, 09, 11, 13–18 | 3.8–3.14 |
+| **BU-03** Scans (changed Dec 2026: no approval; was Review queue and decision) | BU 05, 07, 08, 10 | 3.4–3.5, 3.18, 3.28 |
+| **BU-04** Delegation console | removed Dec 2026 | none |
 | **BU-05** Usage and CSV | BU 12 | 3.23, 4.1–4.2 |
 | Audit log (decision D-06) | none yet: new screen, S4 | 3.22, 4.1 |
 

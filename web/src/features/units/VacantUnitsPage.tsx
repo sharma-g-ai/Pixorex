@@ -42,8 +42,8 @@ export function VacantUnitsPage() {
           </Alert>
         )}
         <Alert tone="info">
-          Each unit needs one BU Admin. Until someone accepts, the unit's scans that wait over 24
-          hours come to you.
+          Each unit needs one BU Admin. Until someone accepts an invite, you are the only one who
+          can correct the unit's scans.
         </Alert>
         {units.isPending || invites.isPending ? (
           <Card>Loading units…</Card>
@@ -103,8 +103,8 @@ function VacantUnitCard({ row, busy, onResend, onInvite }: VacantUnitCardProps) 
           label="Invite status"
           value={status ? <Badge tone={status.tone}>{status.label}</Badge> : '—'}
         />
-        <Fact label="Scans waiting review" value={String(unit.waiting_count ?? 0)} />
-        <Fact label="Escalated to you" value={String(unit.escalated_count ?? 0)} />
+        <Fact label="Technicians" value={String(unit.technician_count ?? 0)} />
+        <Fact label="Scans this month" value={String(unit.scans_this_month ?? 0)} />
       </dl>
       <div className="flex flex-wrap items-center gap-2">
         <div className="grow" />

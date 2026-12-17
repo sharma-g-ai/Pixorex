@@ -768,9 +768,8 @@ paths:
       description: 'Contract ref 1.19 in the API Contracts doc.
 
 
-        Sets user_unit_role.removed_at and revokes the user''s sessions for that unit (checked within 60 s). Open
-        review_assignment rows become removed (user_removed), so those scans return to the BU Admin queue. Scans
-        and decisions keep their name. Audit (users). Screen BU 27.'
+        Sets user_unit_role.removed_at and revokes the user''s sessions for that unit (checked within 60 s). Their
+        scans keep their name. Audit (users). Screen BU 27.'
       x-roles: *id009
       x-brd:
       - US-036
@@ -961,12 +960,6 @@ components:
           type: string
         bu_admin:
           $ref: '#/components/schemas/UserRef'
-        waiting_count:
-          type: integer
-        escalated_count:
-          type: integer
-        delegated_count:
-          type: integer
         technician_count:
           type: integer
           description: Technicians of the unit (canvas EA 03 card, EA 25-28).
@@ -1056,10 +1049,6 @@ components:
             $ref: '#/components/schemas/UnitRef'
         scans_this_month:
           type: integer
-        active_batch_no:
-          type:
-          - string
-          - 'null'
         last_active_at:
           type:
           - string
@@ -1073,5 +1062,4 @@ components:
       - sign_in_locked_until
       - units
       - scans_this_month
-      - active_batch_no
       - last_active_at

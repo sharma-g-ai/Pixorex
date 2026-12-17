@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  addDays,
-  dateTime,
-  dayLabel,
-  istDay,
-  istMonday,
-  istParts,
-  timeAgo,
-  timeLeft,
-  waitedFor,
-} from './time'
+import { addDays, dateTime, dayLabel, istDay, istParts, timeAgo, timeLeft, waitedFor } from './time'
 
 const now = new Date('2026-10-05T12:00:00Z')
 
@@ -41,15 +31,6 @@ describe('Indian calendar days', () => {
   it('istParts gives the hour and the weekday in India', () => {
     expect(istParts(new Date('2026-11-18T03:30:00Z'))).toMatchObject({ hour: 9, weekday: 2 })
     expect(istParts(new Date('2026-11-22T18:30:00Z'))).toMatchObject({ hour: 0, weekday: 0 })
-  })
-
-  it('a week starts on Monday 00:00 IST', () => {
-    expect(istMonday(new Date('2026-11-18T10:00:00Z'))).toBe('2026-11-16') // a Wednesday
-    expect(istMonday(new Date('2026-11-16T00:00:00Z'))).toBe('2026-11-16') // Monday 05:30 IST
-    // Sunday 22 Nov 19:00 UTC is already Monday 23 Nov 00:30 in India.
-    expect(istMonday(new Date('2026-11-22T19:00:00Z'))).toBe('2026-11-23')
-    // Sunday 22 Nov 18:00 UTC is still Sunday 23:30 in India: the week began on the 16th.
-    expect(istMonday(new Date('2026-11-22T18:00:00Z'))).toBe('2026-11-16')
   })
 
   it('addDays crosses months and years', () => {

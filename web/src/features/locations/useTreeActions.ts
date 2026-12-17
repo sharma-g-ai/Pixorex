@@ -79,7 +79,7 @@ export function useTreeActions(buId: string, setup: LocationSetup) {
       newKind =
         level.requirement === 'optional'
           ? ` ${kind} was added as "can be skipped", because places already go past it.`
-          : ` Technicians will now be asked for a ${kind.toLowerCase()}. If not every place has one, click ${kind} above.`
+          : ` Technicians will now be asked for a ${kind.toLowerCase()}. If not every place has one, click ${kind} below.`
     }
     try {
       await add.mutateAsync({
@@ -113,7 +113,7 @@ export function useTreeActions(buId: string, setup: LocationSetup) {
           .map(levelInput),
       )
     } catch {
-      return `${node.name} was deleted. No ${names} is left, but technicians would still be asked for one: mark it "can be skipped" above.`
+      return `${node.name} was deleted. No ${names} is left, but technicians would still be asked for one: mark it "can be skipped" below.`
     }
     return `${node.name} was deleted. No ${names} is left, so technicians are no longer asked for one.`
   }

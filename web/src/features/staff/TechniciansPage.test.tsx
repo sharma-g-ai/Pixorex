@@ -33,7 +33,6 @@ const tech = (over: Partial<Technician>): Technician => ({
   sign_in_locked_until: null,
   units: [{ bu_id: 'p04', name: 'Plant 04' }],
   scans_this_month: 86,
-  active_batch_no: 'B-13',
   last_active_at: '2026-10-05T11:46:00Z',
   ...over,
 })
@@ -76,7 +75,6 @@ beforeEach(() => {
       full_name: 'L. Brooks',
       email: 'l.brooks@ppg.test',
       sign_in_locked_until: '2026-10-05T12:18:00Z',
-      active_batch_no: null,
     }),
     tech({ user_id: 'ft', full_name: 'F. Tech', email: 'former.tech@ppg.com', status: 'removed' }),
   ]
@@ -137,7 +135,6 @@ describe('TechniciansPage actions', () => {
     expect(
       dialog().getByRole('heading', { name: 'Remove J. Martinez from PPG Plant 04?' }),
     ).toBeInTheDocument()
-    expect(dialog().getByText(/Their delegated batch \(B-13\)/)).toBeInTheDocument()
     fireEvent.click(dialog().getByRole('button', { name: 'Remove technician' }))
 
     await waitFor(() => expect(remove).toHaveBeenCalledWith('jm'))

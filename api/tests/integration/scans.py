@@ -1,5 +1,5 @@
 """Test scans, written directly as the owner because the capture API (the phone's, slice S3)
-is not built yet. Each scan has the full chain the review screens read: a published type with
+is not built yet. Each scan has the full chain the admin screens read: a published type with
 fields, a location, an AI attempt with values, a submitted revision and verdicts."""
 
 import uuid
@@ -75,25 +75,25 @@ def _setup_once(sql: Any) -> None:
     )
 
 
-def waiting_scan(
+def submitted_scan(
     sql: Any,
     technician: str,
     *,
-    hours_waiting: float = 1,
+    hours_ago: float = 1,
     empty_required: bool = False,
     bu: str = P04,
 ) -> dict[str, str]:
-    """A scan of Plant 04 waiting for approval. Serial is flagged (low confidence) and
+    """A scan of Plant 04 its technician submitted. Serial is flagged (low confidence) and
     corrected; voltage accepted; phase unreadable."""
     _setup_once(sql)
     scan_id, record_no = str(uuid.uuid4()), record_no_for(200_000_000 + uuid.uuid4().int % 10**8)
-    submitted = datetime.now(UTC) - timedelta(hours=hours_waiting)
+    submitted = datetime.now(UTC) - timedelta(hours=hours_ago)
     process = sql("SELECT id FROM business_process WHERE bu_id = %s AND is_default", (bu,))[0][0]
     sql(
         "INSERT INTO scan (id, tenant_id, bu_id, process_id, record_no, client_capture_id,"
         " technician_id, equipment_type_id, contract_id, location_node_id, location_path_snapshot,"
         " processing_status, review_status, captured_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, 'Cleveland', 'ready_to_review', 'waiting_for_approval', %s)",
+        " %s, %s, 'Cleveland', 'ready_to_review', 'submitted', %s)",
         (
             scan_id,
             TENANT_A,
@@ -158,13 +158,3 @@ def waiting_scan(
             (TENANT_A, revision, ai[key], field_key, value, state, reason, note),
         )
     return {"scan_id": scan_id, "record_no": record_no}
-
-
-def escalate(sql: Any, scan_id: str, reason: str = "not_approved_24h") -> str:
-    return str(
-        sql(
-            "INSERT INTO escalation (tenant_id, bu_id, scan_id, reason) VALUES (%s, %s, %s, %s)"
-            " RETURNING id",
-            (TENANT_A, P04, scan_id, reason),
-        )[0][0]
-    )

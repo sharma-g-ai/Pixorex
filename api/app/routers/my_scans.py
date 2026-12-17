@@ -18,7 +18,7 @@ async def list_my_scans(
     request: Request,
     session: SignedIn,
     bu_id: UUID | None = None,
-    tab: Literal["all", "needs_action", "in_progress", "approved"] | None = None,
+    tab: Literal["all", "needs_action", "in_progress", "submitted"] | None = None,
     review_status: str | None = None,
     equipment_type_id: UUID | None = None,
     from_: Annotated[date | None, Query(alias="from")] = None,

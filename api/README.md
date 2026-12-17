@@ -76,7 +76,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 
 ## Worker
 
-`python -m app.workers.runner` (Compose service `worker`, role `pixorex_worker`). Every 15 s it sends due outbox emails (retries with backoff, failed after 6 tries); it also builds exports over 1,000 rows into MinIO (`exports/<tenant>/<id>.csv`, rights checked again, `export_ready` alert; the job fails after 6 tries). Every 60 s it runs the jobs: 24-hour escalation, waiting-scan alerts (1 day, 1 week), stuck-batch alerts, invite expiry. Every bell notification also queues an email.
+`python -m app.workers.runner` (Compose service `worker`, role `pixorex_worker`). Every 15 s it sends due outbox emails (retries with backoff, failed after 6 tries); it also builds exports over 1,000 rows into MinIO (`exports/<tenant>/<id>.csv`, rights checked again, `export_ready` alert; the job fails after 6 tries). Every 60 s it runs the jobs, such as invite expiry. Every bell notification also queues an email.
 
 ## Integration tests
 

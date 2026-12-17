@@ -49,19 +49,6 @@ async def lock_capture(conn: Conn, tenant_id: UUID, client_capture_id: UUID) -> 
     )
 
 
-async def published_type(conn: Conn, bu_id: UUID, type_id: UUID) -> dict[str, Any] | None:
-    """The type, published in this unit, with its active extraction contract."""
-    cur = await conn.execute(
-        "SELECT et.id, et.process_id, c.id AS contract_id FROM equipment_type et"
-        " JOIN equipment_type_version v ON v.equipment_type_id = et.id"
-        " JOIN extraction_contract c ON c.type_version_id = v.id AND c.status = 'active'"
-        " WHERE et.id = %s AND et.bu_id = %s AND et.status = 'published'"
-        " ORDER BY c.created_at DESC LIMIT 1",
-        (type_id, bu_id),
-    )
-    return await cur.fetchone()
-
-
 async def published_node_path(conn: Conn, bu_id: UUID, node_id: UUID) -> str | None:
     """The node's full path, top level first, if it is in the unit's published tree, else
     None (FR-2.6: saved with the scan as it was at capture)."""
@@ -249,7 +236,7 @@ async def start_attempt(
 
 
 async def last_ocr_texts(conn: Conn, scan_id: UUID) -> list[str] | None:
-    """The OCR text sent with the scan's latest extraction, for a retry or re-extract."""
+    """The OCR text sent with the scan's latest extraction, for a retry."""
     cur = await conn.execute(
         "SELECT payload->'ocr_texts' AS texts FROM outbox_event WHERE event_type = %s"
         " AND payload->>'scan_id' = %s AND payload ? 'ocr_texts'"
@@ -263,37 +250,14 @@ async def last_ocr_texts(conn: Conn, scan_id: UUID) -> list[str] | None:
 async def ai_fields(conn: Conn, contract_id: UUID, attempt_id: UUID) -> list[dict[str, Any]]:
     """Every field of the contract's type version, in order, with this attempt's AI answer."""
     cur = await conn.execute(
-        "SELECT fd.field_key, fd.label, fd.data_type, fd.is_required, fd.description,"
-        " av.id AS ai_field_value_id, av.value AS ai_value, av.confidence::float AS confidence,"
+        "SELECT fd.field_key, fd.label, fd.data_type, fd.is_required, fd.is_primary_key,"
+        " fd.description, av.id AS ai_field_value_id, av.value AS ai_value,"
+        " av.confidence::float AS confidence,"
         " coalesce(av.flag_reasons, '{}') AS flag_reasons FROM extraction_contract c"
         " JOIN field_definition fd ON fd.type_version_id = c.type_version_id"
         " LEFT JOIN ai_field_value av ON av.field_definition_id = fd.id AND av.attempt_id = %s"
         " WHERE c.id = %s ORDER BY fd.sort_order",
         (attempt_id, contract_id),
-    )
-    return await cur.fetchall()
-
-
-async def rejection(conn: Conn, scan_id: UUID) -> dict[str, Any] | None:
-    """The current rejection of the latest revision: reason, the reviewer's note and who."""
-    cur = await conn.execute(
-        "SELECT cd.reject_category AS category, cd.note, u.full_name AS reviewer_name,"
-        " cd.decided_at FROM revision r JOIN review_decision cd ON cd.revision_id = r.id"
-        " AND cd.is_current AND cd.decision = 'rejected'"
-        " JOIN app_user u ON u.id = cd.decided_by WHERE r.scan_id = %s"
-        " ORDER BY r.revision_no DESC LIMIT 1",
-        (scan_id,),
-    )
-    return await cur.fetchone()
-
-
-async def submitted_fields(conn: Conn, scan_id: UUID) -> list[dict[str, Any]]:
-    """The technician's verdicts in the latest revision, by field."""
-    cur = await conn.execute(
-        "SELECT rf.field_key, rf.value, rf.verification_state, rf.unreadable_reason, rf.note"
-        " FROM revision_field rf WHERE rf.revision_id = ("
-        "   SELECT r.id FROM revision r WHERE r.scan_id = %s ORDER BY r.revision_no DESC LIMIT 1)",
-        (scan_id,),
     )
     return await cur.fetchall()
 
@@ -322,16 +286,15 @@ async def history_revisions(conn: Conn, scan_id: UUID) -> list[dict[str, Any]]:
     return await cur.fetchall()
 
 
-async def history_decisions(conn: Conn, scan_id: UUID) -> list[dict[str, Any]]:
+async def discarded_event(conn: Conn, scan_id: UUID) -> dict[str, Any] | None:
+    """When the scan was discarded and by whom, from its audit row (ix_audit_log_object)."""
     cur = await conn.execute(
-        "SELECT d.id, d.decision, d.reject_category, d.note, d.decided_by, d.decided_at,"
-        " d.overrides_decision_id, d.decider_role, u.full_name AS by_name, r.revision_no"
-        " FROM review_decision d JOIN revision r ON r.id = d.revision_id"
-        " JOIN app_user u ON u.id = d.decided_by WHERE r.scan_id = %s"
-        " ORDER BY d.decided_at, d.id",
+        "SELECT a.occurred_at, a.actor_user_id, u.full_name AS by_name FROM audit_log a"
+        " JOIN app_user u ON u.id = a.actor_user_id WHERE a.object_type = 'scan'"
+        " AND a.object_id = %s AND a.action = 'scan.discarded' ORDER BY a.occurred_at LIMIT 1",
         (scan_id,),
     )
-    return await cur.fetchall()
+    return await cur.fetchone()
 
 
 async def field_labels(conn: Conn, contract_id: UUID) -> dict[str, str]:
@@ -361,33 +324,8 @@ async def full_name(conn: Conn, user_id: UUID) -> str | None:
     return found["full_name"] if found else None
 
 
-async def holder(conn: Conn, scan_id: UUID, technician_id: UUID) -> dict[str, Any] | None:
-    """Who the scan waits on for review right now: the technician it is delegated to, else
-    the reviewer a fixed scan goes back to."""
-    cur = await conn.execute(
-        "SELECT u.full_name FROM review_assignment ra JOIN app_user u ON u.id = ra.assigned_to"
-        " WHERE ra.scan_id = %s AND ra.status = 'assigned'"
-        " UNION ALL SELECT u.full_name FROM revision r JOIN app_user u"
-        " ON u.id = r.resubmit_to_user_id WHERE r.scan_id = %s"
-        " AND r.revision_no = (SELECT max(revision_no) FROM revision WHERE scan_id = %s)"
-        " LIMIT 1",
-        (scan_id, scan_id, scan_id),
-    )
-    return await cur.fetchone()
-
-
-async def open_assignee(conn: Conn, scan_id: UUID) -> UUID | None:
-    """The technician this scan is assigned to for review right now, if any."""
-    cur = await conn.execute(
-        "SELECT assigned_to FROM review_assignment WHERE scan_id = %s AND status = 'assigned'",
-        (scan_id,),
-    )
-    row = await cur.fetchone()
-    return row["assigned_to"] if row else None
-
-
 async def set_type(conn: Conn, scan_id: UUID, type_id: UUID, contract_id: UUID) -> None:
-    """Re-extract as another type: the scan takes that type and its active contract."""
+    """A scan sent without a type (older app builds) takes this type and its contract."""
     await conn.execute(
         "UPDATE scan SET equipment_type_id = %s, contract_id = %s, updated_at = now()"
         " WHERE id = %s",
@@ -403,13 +341,13 @@ async def discard(conn: Conn, scan_id: UUID) -> None:
 
 
 # Tabs of My Scans (contract 3.1). A scan keeps processing ready_to_review after it is
-# submitted, so the processing states count only while the scan is still a draft.
+# submitted, so the processing states count only while its review status is empty.
 MY_TABS = {
-    "needs_action": "((s.review_status = 'draft' AND s.processing_status IN"
-    " ('ready_to_review', 'failed', 'retake_required')) OR s.review_status = 'rejected')",
-    "in_progress": "((s.review_status = 'draft' AND s.processing_status IN"
-    " ('uploading', 'extracting')) OR s.review_status = 'waiting_for_approval')",
-    "approved": "s.review_status = 'approved'",
+    "needs_action": "(s.review_status IS NULL AND s.processing_status IN"
+    " ('ready_to_review', 'failed', 'retake_required'))",
+    "in_progress": "(s.review_status IS NULL AND s.processing_status IN"
+    " ('queued_on_phone', 'uploading', 'extracting'))",
+    "submitted": "s.review_status = 'submitted'",
 }
 
 
@@ -428,7 +366,7 @@ async def my_scans(
     if not filters.get("review_status"):
         # Screens T 55-56: a discarded scan is removed from My Scans (still kept, and listed
         # when review_status=discarded is asked for).
-        where.append("s.review_status <> 'discarded'")
+        where.append("s.review_status IS DISTINCT FROM 'discarded'")
     for key, sql in (
         ("bu_id", "s.bu_id = %s"),
         ("review_status", "s.review_status = %s"),
@@ -456,43 +394,17 @@ async def my_scans(
         "SELECT s.id AS scan_id, s.record_no, et.name AS equipment_type_name,"
         " s.location_path_snapshot AS location_path, s.processing_status, s.review_status,"
         " (SELECT count(*) FROM extraction_attempt a WHERE a.scan_id = s.id) AS attempts_used,"
-        " CASE WHEN s.review_status = 'rejected' THEN cd.reject_category END AS reject_category,"
-        " (cr.origin = 'rejection_fix' AND s.review_status = 'waiting_for_approval')"
-        "   AS resubmitted,"
         " s.retake_of_scan_id,"
-        # Who the scan is with after a rejection: the reviewer who sent it back, the one a fix
-        # went back to, or (on a retake) the one who rejected the scan it replaces.
-        " coalesce(CASE WHEN cd.decision = 'rejected' THEN du.full_name END, ru.full_name,"
-        "   (SELECT ou.full_name FROM revision orr JOIN review_decision od"
-        "      ON od.revision_id = orr.id AND od.is_current AND od.decision = 'rejected'"
-        "      JOIN app_user ou ON ou.id = od.decided_by"
-        "      WHERE orr.scan_id = s.retake_of_scan_id ORDER BY orr.revision_no DESC LIMIT 1)"
-        " ) AS reviewer_name,"
         " s.updated_at, s.captured_at,"
         " (SELECT sp.object_key FROM scan_photo sp WHERE sp.scan_id = s.id"
         "   ORDER BY sp.photo_no LIMIT 1) AS photo_key"
         " FROM scan s LEFT JOIN equipment_type et ON et.id = s.equipment_type_id"
-        " LEFT JOIN LATERAL (SELECT r.id, r.values_json, r.origin, r.resubmit_to_user_id"
-        "   FROM revision r WHERE r.scan_id = s.id ORDER BY r.revision_no DESC LIMIT 1) cr ON true"
-        " LEFT JOIN review_decision cd ON cd.revision_id = cr.id AND cd.is_current"
-        " LEFT JOIN app_user du ON du.id = cd.decided_by"
-        " LEFT JOIN app_user ru ON ru.id = cr.resubmit_to_user_id"
+        " LEFT JOIN LATERAL (SELECT r.values_json FROM revision r WHERE r.scan_id = s.id"
+        "   ORDER BY r.revision_no DESC LIMIT 1) cr ON true"
         f" WHERE {' AND '.join(where)} ORDER BY s.updated_at DESC, s.id DESC LIMIT %s",
         [*params, limit + 1],
     )
     return await cur.fetchall()
-
-
-async def rejected_by(conn: Conn, scan_id: UUID) -> UUID | None:
-    """Who rejected the latest revision (a fixed scan goes back to them)."""
-    cur = await conn.execute(
-        "SELECT cd.decided_by FROM revision r JOIN review_decision cd ON cd.revision_id = r.id"
-        " AND cd.is_current WHERE r.scan_id = %s AND cd.decision = 'rejected'"
-        " ORDER BY r.revision_no DESC LIMIT 1",
-        (scan_id,),
-    )
-    row = await cur.fetchone()
-    return row["decided_by"] if row else None
 
 
 async def add_revision(
@@ -504,15 +416,15 @@ async def add_revision(
     values: dict[str, str | None],
     empty_required: list[str],
     submitted_by: UUID,
-    resubmit_to: UUID | None,
     fields: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """The revision, one verdict row per field, and the scan waiting for approval."""
+    """A technician's submit or an admin's edit: the revision, one row per field, and the scan
+    submitted."""
     cur = await conn.execute(
         "INSERT INTO revision (tenant_id, scan_id, revision_no, origin, values_json,"
-        " empty_required_fields, submitted_by, resubmit_to_user_id)"
+        " empty_required_fields, submitted_by)"
         " VALUES (%s, %s, (SELECT coalesce(max(revision_no), 0) + 1 FROM revision"
-        "   WHERE scan_id = %s), %s, %s::jsonb, %s, %s, %s)"
+        "   WHERE scan_id = %s), %s, %s::jsonb, %s, %s)"
         " RETURNING id AS revision_id, revision_no, origin, empty_required_fields",
         (
             tenant_id,
@@ -522,7 +434,6 @@ async def add_revision(
             json.dumps(values),
             empty_required,
             submitted_by,
-            resubmit_to,
         ),
     )
     revision = await cur.fetchone()
@@ -545,7 +456,7 @@ async def add_revision(
             ),
         )
     await conn.execute(
-        "UPDATE scan SET review_status = 'waiting_for_approval', updated_at = now() WHERE id = %s",
+        "UPDATE scan SET review_status = 'submitted', updated_at = now() WHERE id = %s",
         (scan_id,),
     )
     return revision
@@ -556,10 +467,9 @@ async def attempt_to_run(conn: Conn, attempt_id: UUID) -> dict[str, Any] | None:
     cur = await conn.execute(
         "SELECT a.id AS attempt_id, a.attempt_no, a.contract_id, s.id AS scan_id, s.bu_id,"
         " s.technician_id, s.review_status, s.processing_status, et.id AS equipment_type_id,"
-        " et.name AS type_name, pv.instructions AS prompt_instructions"
+        " et.name AS type_name"
         " FROM extraction_attempt a JOIN scan s ON s.id = a.scan_id"
         " LEFT JOIN extraction_contract c ON c.id = a.contract_id"
-        " LEFT JOIN prompt_version pv ON pv.id = c.prompt_version_id"
         " LEFT JOIN equipment_type_version v ON v.id = c.type_version_id"
         " LEFT JOIN equipment_type et ON et.id = v.equipment_type_id"
         " WHERE a.id = %s AND a.status = 'queued' FOR UPDATE OF a, s",
@@ -577,15 +487,6 @@ async def contract_fields(conn: Conn, contract_id: UUID) -> list[dict[str, Any]]
         (contract_id,),
     )
     return await cur.fetchall()
-
-
-async def published_types(conn: Conn, bu_id: UUID) -> dict[str, UUID]:
-    """Name -> id of the unit's published types (for the type mismatch suggestion)."""
-    cur = await conn.execute(
-        "SELECT id, name FROM equipment_type WHERE bu_id = %s AND status = 'published'",
-        (bu_id,),
-    )
-    return {r["name"]: r["id"] for r in await cur.fetchall()}
 
 
 async def save_ai_value(
@@ -646,14 +547,15 @@ async def set_attempt_contract(conn: Conn, attempt_id: UUID, contract_id: UUID) 
     )
 
 
-async def published_contracts(conn: Conn, bu_id: UUID) -> list[dict[str, Any]]:
-    """The unit's published types, each with its active contract (for auto type selection)."""
+async def unit_type(conn: Conn, bu_id: UUID) -> dict[str, Any] | None:
+    """The type every scan of the unit takes (15 Dec 2026: paint labels only, no type picker):
+    the unit's most recently published type, with its active contract."""
     cur = await conn.execute(
-        "SELECT DISTINCT ON (et.id) et.id AS type_id, et.name, c.id AS contract_id"
+        "SELECT et.id AS type_id, et.name, et.process_id, c.id AS contract_id"
         " FROM equipment_type et JOIN equipment_type_version v ON v.equipment_type_id = et.id"
         " JOIN extraction_contract c ON c.type_version_id = v.id AND c.status = 'active'"
         " WHERE et.bu_id = %s AND et.status = 'published'"
-        " ORDER BY et.id, c.created_at DESC",
+        " ORDER BY v.published_at DESC, c.created_at DESC LIMIT 1",
         (bu_id,),
     )
-    return await cur.fetchall()
+    return await cur.fetchone()

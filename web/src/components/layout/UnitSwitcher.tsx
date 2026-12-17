@@ -85,8 +85,8 @@ export function UnitSwitcher({ units, current, onSelect, busy = false }: UnitSwi
               )
             })}
             <p className="border-t border-line-soft px-3.5 pt-2.5 pb-3 text-xs leading-snug text-ink-muted">
-              Everything you see (review queue, delegations, equipment types, technicians) is for
-              the unit you pick. Your Enterprise Admin decides which units you run.
+              Everything you see (scans, equipment types, technicians) is for the unit you pick.
+              Your Enterprise Admin decides which units you run.
             </p>
           </div>
         </>

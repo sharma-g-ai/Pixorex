@@ -1,9 +1,8 @@
 """Contracts 2.21-2.27 against PostgreSQL: create a scan, upload photos, confirm, read, retry,
-re-extract, discard."""
+discard. A scan takes its unit's type: there is no type picker and no re-extract (15 Dec 2026)."""
 
 import hashlib
 import re
-import uuid
 from typing import Any
 
 from app.repositories.scans import PATH_SEPARATOR, record_no_for
@@ -24,7 +23,7 @@ from tests.integration.capture_setup import (
 )
 from tests.integration.conftest import Api
 from tests.integration.helpers import BO, DANA, ERIN, TARA, TENANT_A
-from tests.integration.scans import waiting_scan
+from tests.integration.scans import submitted_scan
 
 
 def test_create_scan_is_repeat_safe_and_counts_once(
@@ -37,7 +36,7 @@ def test_create_scan_is_repeat_safe_and_counts_once(
     assert re.fullmatch(r"[0-9]{10}", scan["record_no"])  # 9-digit counter + check digit
     assert scan["record_no"] == record_no_for(int(scan["record_no"][:9]))
     assert scan["location_path"] == PATH_SEPARATOR.join(["Akron", "Building A", "Bin 14"])
-    assert (scan["processing_status"], scan["review_status"]) == ("uploading", "draft")
+    assert (scan["processing_status"], scan["review_status"]) == ("uploading", None)
     assert (scan["photos"], scan["attempts_used"], scan["fields"]) == ([], 0, [])
     assert _quota(owner_sql, unit["bu"]) == 1
 
@@ -66,7 +65,7 @@ def test_create_scan_rules(api: Api, owner_sql: Any, unit: dict[str, str]) -> No
     _problem(_create(api, unit, _body(unit, photo_count=5)), 400, "validation")
     _problem(_create(api, unit, _body(unit, captured_at="2026-10-19T09:30:00")), 400, "validation")
     owner_sql("UPDATE equipment_type SET status = 'not_published' WHERE id = %s", (unit["type"],))
-    _problem(_create(api, unit, _body(unit)), 409, "type-not-published")
+    _problem(_create(api, unit, _body(unit)), 409, "type-not-published")  # the unit has none
     owner_sql("UPDATE equipment_type SET status = 'published' WHERE id = %s", (unit["type"],))
     seed_node = owner_sql(
         "SELECT id FROM location_node WHERE version_id <> %s LIMIT 1",
@@ -214,31 +213,20 @@ def test_scan_detail_and_who_may_see_it(
             "label": "Serial",
             "data_type": "text",
             "is_required": True,
+            "is_primary_key": False,
             "description": "The motor's serial number, printed after S/N.",
             "is_critical": False,
             "ai_value": "SN-77",
             "confidence": 0.42,
             "flag_reasons": ["low_confidence"],
-            "submitted": None,
         }
     ]
     assert api.get(f"/scans/{sid}", ERIN).status_code == 200  # the EA
     _problem(api.get(f"/scans/{sid}", DANA), 403, "forbidden")  # another technician
     _problem(api.get(f"/scans/{sid}", BO), 404, "not-found")  # an admin of another unit
-    batch = owner_sql(
-        "INSERT INTO review_batch (tenant_id, bu_id, batch_no, assigned_to, created_by)"
-        " VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        (TENANT_A, unit["bu"], f"B-T{uuid.uuid4().hex[:6]}", DANA, ERIN),
-    )[0][0]
-    owner_sql(
-        "INSERT INTO review_assignment (tenant_id, batch_id, scan_id, assigned_to)"
-        " VALUES (%s, %s, %s, %s)",
-        (TENANT_A, batch, sid, DANA),
-    )
-    assert api.get(f"/scans/{sid}", DANA).status_code == 200  # assigned to review it
 
 
-def test_retry_re_extract_and_the_three_attempt_limit(
+def test_retry_and_the_three_attempt_limit(
     api: Api, owner_sql: Any, unit: dict[str, str], uploads: dict[str, bytes]
 ) -> None:
     sid = _confirmed(api, unit)["scan_id"]
@@ -256,35 +244,13 @@ def test_retry_re_extract_and_the_three_attempt_limit(
         ("extracting",)
     ]
 
-    # The AI saw another label: re-extract as another published type of the unit.
-    _attempt_ends(owner_sql, sid, "succeeded", "ready_to_review")
-    other = owner_sql(
-        "INSERT INTO equipment_type (tenant_id, bu_id, process_id, name, created_via)"
-        " SELECT tenant_id, bu_id, process_id, 'Valve', 'blank' FROM equipment_type"
-        " WHERE id = %s RETURNING id",
-        (unit["type"],),
-    )[0][0]
-    body = {"equipment_type_id": str(other)}
-    _problem(
-        api.post(f"/scans/{sid}/re-extract", TARA, headers=_key(), json=body),
-        409,
-        "type-not-published",
-    )
-    body = {"equipment_type_id": unit["type"]}
-    again = api.post(f"/scans/{sid}/re-extract", TARA, headers=_key(), json=body)
-    assert again.status_code == 202 and again.json()["trigger"] == "re_extract", again.text
-    assert again.json()["attempt_no"] == 3
-
+    _attempt_ends(owner_sql, sid, "failed", "failed")
+    assert api.post(f"/scans/{sid}/retry-extraction", TARA, headers=_key()).status_code == 202
     _attempt_ends(owner_sql, sid, "failed", "failed")
     _problem(
         api.post(f"/scans/{sid}/retry-extraction", TARA, headers=_key()), 409, "scan-attempts-used"
     )
-    _attempt_ends(owner_sql, sid, "succeeded", "ready_to_review")
-    _problem(
-        api.post(f"/scans/{sid}/re-extract", TARA, headers=_key(), json=body),
-        409,
-        "scan-attempts-used",
-    )
+    assert api.post(f"/scans/{sid}/re-extract", TARA, headers=_key(), json={}).status_code == 404
 
 
 def test_discard_only_before_submit(api: Api, owner_sql: Any, unit: dict[str, str]) -> None:
@@ -292,9 +258,13 @@ def test_discard_only_before_submit(api: Api, owner_sql: Any, unit: dict[str, st
     _problem(api.post(f"/scans/{sid}/discard", DANA), 403, "forbidden")
     assert api.post(f"/scans/{sid}/discard", TARA).status_code == 204
     assert owner_sql("SELECT review_status FROM scan WHERE id = %s", (sid,)) == [("discarded",)]
+    audited = owner_sql("SELECT action FROM audit_log WHERE object_id = %s", (sid,))
+    assert audited == [("scan.discarded",)]
+    story = api.get(f"/scans/{sid}/history", TARA).json()
+    assert story["events"][-1]["title"] == "Discarded by you"
     _problem(api.post(f"/scans/{sid}/discard", TARA), 409, "invalid-state")
     submitted = _create(api, unit, _body(unit)).json()["scan_id"]
-    owner_sql("UPDATE scan SET review_status = 'waiting_for_approval' WHERE id = %s", (submitted,))
+    owner_sql("UPDATE scan SET review_status = 'submitted' WHERE id = %s", (submitted,))
     _problem(api.post(f"/scans/{submitted}/discard", TARA), 409, "invalid-state")
     _problem(api.post(f"/scans/{_id()}/discard", TARA), 404, "not-found")
 
@@ -305,7 +275,7 @@ def test_scan_id_counter_is_shared_by_all_units_of_the_tenant(
     """GIVEN another unit already holds the tenant's highest scan ID
     WHEN a technician creates the first scan of this unit
     THEN the ID continues the tenant's counter (it was a 500: the number already existed)."""
-    waiting_scan(owner_sql, TARA)  # a scan of Plant 04, a different unit
+    submitted_scan(owner_sql, TARA)  # a scan of Plant 04, a different unit
     solo = _id()  # a technician of this unit only: under RLS they cannot see Plant 04
     owner_sql(
         "INSERT INTO app_user (id, tenant_id, email, full_name, status)"
@@ -327,3 +297,35 @@ def test_scan_id_counter_is_shared_by_all_units_of_the_tenant(
 
     assert created.status_code == 201, created.text
     assert int(created.json()["record_no"][:9]) == top + 1
+
+
+def test_a_scan_takes_the_units_newest_published_type(
+    api: Api, owner_sql: Any, unit: dict[str, str]
+) -> None:
+    """GIVEN a unit with its type WHEN a scan is sent without a type THEN it has that type and
+    its contract; WHEN a newer type is published THEN new scans take the newer one."""
+    first = _create(api, unit, _body(unit)).json()
+    assert first["equipment_type_id"] == unit["type"] and first["equipment_type_name"] == "Motor"
+    newer = owner_sql(
+        "INSERT INTO equipment_type (tenant_id, bu_id, process_id, name, created_via, status)"
+        " SELECT tenant_id, bu_id, process_id, 'Paint can (universal)', 'blank', 'published'"
+        " FROM equipment_type WHERE id = %s RETURNING id",
+        (unit["type"],),
+    )[0][0]
+    version = owner_sql(
+        "INSERT INTO equipment_type_version (tenant_id, equipment_type_id, version_no,"
+        " published_by, published_at) SELECT tenant_id, %s, 1, published_by, now()"
+        " FROM equipment_type_version WHERE id = %s RETURNING id",
+        (newer, unit["tv"]),
+    )[0][0]
+    owner_sql(
+        "INSERT INTO extraction_contract (tenant_id, type_version_id, prompt_version_id, status)"
+        " SELECT tenant_id, %s, prompt_version_id, 'active' FROM extraction_contract"
+        " WHERE id = %s",
+        (version, unit["c"]),
+    )
+    second = _create(api, unit, _body(unit)).json()
+    assert second["equipment_type_name"] == "Paint can (universal)"
+    # An older app build, or a retake, sending the old type still gets the unit's current one.
+    old_build = _create(api, unit, _body(unit, equipment_type_id=unit["type"])).json()
+    assert old_build["equipment_type_name"] == "Paint can (universal)"

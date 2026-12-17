@@ -46,7 +46,6 @@ Policies per ARCHITECTURE §4.5 for every Domain 1 table and `location_hierarchy
 A single module provides `require_role(roles, bu_id)` used by every router.
 - GIVEN a caller without an active role in `{buId}` THEN 403 `forbidden`.
 - GIVEN an EA THEN they pass for any unit in their tenant.
-- GIVEN a technician holding an open `review_assignment` for a scan THEN they act as `delegated_technician` for that scan only (helper exists now; used in S4).
 - Every endpoint is covered by a role-boundary test generated from its `x-roles` in the contract.
 
 ### REQ-04.05 Tenant bootstrap CLI (A1) — P-1 (if approved)
@@ -58,7 +57,7 @@ A single module provides `require_role(roles, bu_id)` used by every router.
 `seed_synthetic.py` creates the demo dataset: 2 tenants, 3 units, EA, BU Admins, technicians (fake names and numbers, test SMS destinations only), and one unit with no BU Admin. No real PPG data.
 
 ### REQ-04.07 List and read units — contracts 1.12, 1.14
-- GIVEN an EA WHEN they call `GET /business-units` THEN every unit of the tenant is returned with BU Admin (or null), `waiting_count`, `escalated_count`, `locations_status`; `?no_bu_admin=true` filters vacant units.
+- GIVEN an EA WHEN they call `GET /business-units` THEN every unit of the tenant is returned with BU Admin (or null), `locations_status`; `?no_bu_admin=true` filters vacant units.
 - GIVEN a BU Admin WHEN they call it THEN only the units they run are returned.
 - Counts that depend on S3–S4 tables return 0 until those tables exist **[confirm]**.
 

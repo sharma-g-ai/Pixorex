@@ -29,7 +29,7 @@ from app.repositories import exports as repo
 from app.services.dlp import Masker
 
 DIRECT_LIMIT = 1000
-Column = Literal["field_values", "ai_vs_technician", "review_decision"]
+Column = Literal["field_values", "ai_vs_technician"]
 
 
 class ExportFilters(BaseModel):
@@ -132,8 +132,6 @@ async def scans_csv(
             header.append(key)
             if "ai_vs_technician" in columns:
                 header += [f"{key} (AI)", f"{key} (AI confidence)"]
-    if "review_decision" in columns:
-        header += ["Decision", "Reject category", "Decided by", "Decided at"]
     photos: dict[UUID, list[str]] = {}
     if photo_links is not None:
         header.append("Photo links (valid 1 hour)")
@@ -155,13 +153,6 @@ async def scans_csv(
                 if "ai_vs_technician" in columns:
                     found = ai.get(r["id"], {}).get(key, {})
                     line += [found.get("value"), found.get("confidence")]
-        if "review_decision" in columns:
-            line += [
-                r["decision"],
-                r["reject_category"],
-                masker.name(r["decided_by"]),
-                r["decided_at"],
-            ]
         line = [masker.text(v) for v in line]  # photo links are added after masking
         if photo_links is not None:
             keys = photos.get(r["id"], [])

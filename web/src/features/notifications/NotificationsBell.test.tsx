@@ -14,11 +14,11 @@ vi.mock('../../api/notifications', () => ({
       items: [
         {
           notification_id: 'n1',
-          kind: 'scans_escalated',
-          title: '30 scans waiting over 24 hours',
-          body: 'Plant 07 · 12, Plant 11 · 9 · review or delegate',
+          kind: 'unit_no_bu_admin',
+          title: 'Plant 11 has no BU Admin',
+          body: 'Invite one from BU Admins',
           bu_id: null,
-          object_type: 'escalation',
+          object_type: 'business_unit',
           object_id: 'x',
           created_at: '2026-10-05T10:00:00Z',
           read_at: null,
@@ -53,25 +53,25 @@ const bell = () =>
     <MemoryRouter initialEntries={['/overview']}>
       <Routes>
         <Route path="/overview" element={<NotificationsBell role="enterprise_admin" />} />
-        <Route path="/escalations" element={<h1>Escalated scans page</h1>} />
+        <Route path="/bu-admins" element={<h1>BU Admins page</h1>} />
       </Routes>
     </MemoryRouter>,
   )
 
 describe('Notifications (contracts 3.19–3.21)', () => {
   it('sends each alert to the right page for the role', () => {
-    expect(notificationPath('scans_escalated', 'enterprise_admin')).toBe('/escalations')
-    expect(notificationPath('scans_escalated', 'bu_admin')).toBe('/review-queue')
-    expect(notificationPath('batch_no_progress', 'bu_admin')).toBe('/delegations')
+    expect(notificationPath('unit_no_bu_admin', 'enterprise_admin')).toBe('/bu-admins')
+    expect(notificationPath('export_ready', 'enterprise_admin')).toBe('/scans')
+    expect(notificationPath('export_ready', 'bu_admin')).toBe('/scans')
     expect(notificationPath('invite_expired', 'bu_admin')).toBe('/technicians')
   })
 
   it('GIVEN an unread alert WHEN opened THEN marks it read and goes to its page', () => {
     bell()
     fireEvent.click(screen.getByRole('button', { name: 'Notifications, 1 unread' }))
-    fireEvent.click(screen.getByRole('button', { name: /30 scans waiting over 24 hours/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Plant 11 has no BU Admin/ }))
     expect(markRead).toHaveBeenCalledWith('n1')
-    expect(screen.getByRole('heading', { name: 'Escalated scans page' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'BU Admins page' })).toBeInTheDocument()
   })
 
   it('GIVEN Mark all read THEN contract 3.21 is called', () => {
@@ -93,9 +93,9 @@ describe('Notifications (contracts 3.19–3.21)', () => {
   it('GIVEN an alert body THEN it is the second line; "also emailed" only when emailed_at is set', () => {
     bell()
     fireEvent.click(screen.getByRole('button', { name: 'Notifications, 1 unread' }))
-    const escalated = screen.getByRole('button', { name: /30 scans waiting over 24 hours/ })
-    expect(escalated).toHaveTextContent('Plant 07 · 12, Plant 11 · 9 · review or delegate')
-    expect(escalated).toHaveTextContent('also emailed')
+    const vacant = screen.getByRole('button', { name: /Plant 11 has no BU Admin/ })
+    expect(vacant).toHaveTextContent('Invite one from BU Admins')
+    expect(vacant).toHaveTextContent('also emailed')
     expect(screen.getByRole('button', { name: /Your export is ready/ })).not.toHaveTextContent(
       'also emailed',
     )

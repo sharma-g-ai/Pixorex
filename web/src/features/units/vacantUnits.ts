@@ -22,10 +22,10 @@ export function latestAdminInvite(invites: Invite[], buId: string): Invite | nul
   )
 }
 
-/** Units with no BU Admin, most waiting scans first. */
+/** Units with no BU Admin, busiest first. */
 export function vacantUnits(units: BusinessUnit[], invites: Invite[]): VacantUnit[] {
   return units
     .filter((u) => !u.bu_admin?.user_id)
     .map((unit) => ({ unit, invite: latestAdminInvite(invites, unit.bu_id) }))
-    .sort((a, b) => (b.unit.waiting_count ?? 0) - (a.unit.waiting_count ?? 0))
+    .sort((a, b) => (b.unit.scans_this_month ?? 0) - (a.unit.scans_this_month ?? 0))
 }
