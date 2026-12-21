@@ -1,10 +1,38 @@
--- Domain 2: tablets, enrolment and sync (5 tables).
+-- Domain 2: tablets, enrolment and sync (4 tables).
 
+-- One-time code that binds a tablet to one vessel. 6 random digits; only a keyed hash is stored,
+-- unique across the whole table whatever the status, so a clash is refused and the server draws
+-- again. Who used a code, and when, is on device (enrolment_code_id, enrolled_at).
+create table device_enrolment_code (
+  id           uuid primary key default gen_random_uuid(),
+  vessel_id    uuid not null references vessel,
+  code_hash    text not null check (has_text(code_hash)),
+  status       text not null default 'issued' check (status in ('issued', 'used', 'cancelled')),
+  issued_by    uuid not null references app_user,
+  issued_at    timestamptz not null default now(),
+  expires_at   timestamptz not null default now() + interval '72 hours',
+  cancelled_at timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  constraint enrolment_code_hash_unique unique (code_hash),
+  constraint code_expires_later check (expires_at > issued_at),
+  constraint code_cancelled_when check ((status = 'cancelled') = (cancelled_at is not null))
+);
+create unique index code_one_open on device_enrolment_code (vessel_id) where status = 'issued';
+
+-- Readable tablet names, TAB- and four digits, given at enrolment.
+create sequence tablet_code_seq minvalue 1 maxvalue 9999 no cycle;
+
+-- One registered tablet, enrolled once to one vessel. The key pair is its only credential.
 create table device (
   id                  uuid primary key default gen_random_uuid(),
+  vessel_id           uuid not null references vessel,
+  enrolment_code_id   uuid not null unique references device_enrolment_code,
+  tablet_code         text not null unique
+                        default 'TAB-' || lpad(nextval('tablet_code_seq')::text, 4, '0')
+                        check (tablet_code ~ '^TAB-[0-9]{4}$'),
   install_id          text not null unique check (has_text(install_id)),
   public_key          text not null unique check (has_text(public_key)),
-  credential_hash     text not null unique check (has_text(credential_hash)),
   platform            text not null check (platform in ('android', 'ios')),
   model               text not null check (has_text(model)),
   model_supported     boolean not null,
@@ -19,46 +47,13 @@ create table device (
   revoke_reason       text check (has_text(revoke_reason)),
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now(),
+  -- The target of every row a tablet uploads.
+  constraint device_id_vessel unique (id, vessel_id),
   constraint device_retired_when check ((status = 'retired') = (retired_at is not null)),
   constraint device_revoked_when check ((status = 'revoked') = (revoked_at is not null)),
   constraint device_revoke_reason check ((revoked_at is null) = (revoke_reason is null))
 );
-
-create table device_enrolment_code (
-  id                uuid primary key default gen_random_uuid(),
-  vessel_id         uuid not null references vessel,
-  code_hash         text not null unique check (has_text(code_hash)),
-  status            text not null default 'issued' check (status in ('issued', 'used', 'cancelled')),
-  issued_by         uuid not null references app_user,
-  issued_at         timestamptz not null default now(),
-  expires_at        timestamptz not null default now() + interval '72 hours',
-  used_at           timestamptz,
-  used_by_device_id uuid unique references device,
-  cancelled_at      timestamptz,
-  created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now(),
-  constraint code_expires_later check (expires_at > issued_at),
-  constraint code_used_when check ((status = 'used') = (used_at is not null)),
-  constraint code_used_by_when check ((status = 'used') = (used_by_device_id is not null)),
-  constraint code_cancelled_when check ((status = 'cancelled') = (cancelled_at is not null))
-);
-create unique index code_one_open on device_enrolment_code (vessel_id) where status = 'issued';
-
-create table vessel_device_assignment (
-  id                uuid primary key default gen_random_uuid(),
-  vessel_id         uuid not null references vessel,
-  device_id         uuid not null unique references device,
-  enrolment_code_id uuid not null unique references device_enrolment_code,
-  assigned_at       timestamptz not null default now(),
-  unassigned_at     timestamptz,
-  unassign_reason   text check (unassign_reason in ('device_retired', 'device_revoked')),
-  created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now(),
-  constraint assignment_ended_when check ((unassigned_at is null) = (unassign_reason is null)),
-  -- The target of every row a tablet uploads.
-  constraint assignment_device_vessel unique (device_id, vessel_id)
-);
-create unique index assignment_one_active on vessel_device_assignment (vessel_id) where unassigned_at is null;
+create unique index device_one_active_per_vessel on device (vessel_id) where status = 'active';
 
 create table sync_session (
   id                 uuid primary key default gen_random_uuid(),
@@ -78,8 +73,7 @@ create table sync_session (
   created_at         timestamptz not null default now(),
   updated_at         timestamptz not null default now(),
   constraint sync_client_id unique (device_id, client_sync_id),
-  constraint sync_enrolment foreign key (device_id, vessel_id)
-    references vessel_device_assignment (device_id, vessel_id),
+  constraint sync_device foreign key (device_id, vessel_id) references device (id, vessel_id),
   constraint sync_session_scope unique (id, device_id, vessel_id),
   constraint sync_completed_when check ((status = 'in_progress') = (completed_at is null)),
   constraint sync_succeeded_counts check (
@@ -89,16 +83,18 @@ create table sync_session (
 );
 create unique index sync_one_open on sync_session (device_id) where status = 'in_progress';
 
+-- An uploaded event the server could not apply, held for an admin. A single event is never
+-- rejected: anything that cannot be applied is held, invalid_payload being the catch-all.
 create table quarantined_event (
   id              uuid primary key default gen_random_uuid(),
   vessel_id       uuid not null,
   device_id       uuid not null,
   sync_session_id uuid not null,
   client_event_id uuid not null,
-  event_type      text not null check (event_type in ('delivery_note', 'item', 'adjustment', 'unknown')),
-  payload         jsonb not null check (jsonb_typeof(payload) = 'object'),
-  error_code      text not null check (has_text(error_code)),
-  error_detail    text,
+  event_type      text not null check (event_type in ('checkin', 'item', 'adjustment', 'unknown')),
+  payload         jsonb not null,
+  error_code      text not null,
+  error_detail    jsonb,
   status          text not null default 'open' check (status in ('open', 'resolved', 'dismissed')),
   resolved_by     uuid references app_user,
   resolved_at     timestamptz,
@@ -106,8 +102,14 @@ create table quarantined_event (
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   constraint quarantined_client_id unique (device_id, client_event_id),
+  constraint quarantined_device foreign key (device_id, vessel_id) references device (id, vessel_id),
   constraint quarantined_session foreign key (sync_session_id, device_id, vessel_id)
     references sync_session (id, device_id, vessel_id),
+  constraint qe_error_code_check check (error_code in (
+    'checkin_exists', 'dn_not_assigned_to_vessel', 'baseline_closed',
+    'reason_required', 'invalid_quantity',
+    'invalid_line_no',   -- a line number repeated in a check-in
+    'invalid_payload')), -- catch-all: any event the server cannot apply
   constraint quarantined_closed_when check (
     (status = 'open') = (resolved_at is null)
     and (status = 'open') = (resolved_by is null)
@@ -115,19 +117,40 @@ create table quarantined_event (
 );
 create index quarantined_open_idx on quarantined_event (vessel_id) where status = 'open';
 
-create trigger device_updated before update on device for each row execute function set_updated_at();
 create trigger code_updated before update on device_enrolment_code for each row execute function set_updated_at();
-create trigger assignment_updated before update on vessel_device_assignment for each row execute function set_updated_at();
+create trigger device_updated before update on device for each row execute function set_updated_at();
 create trigger sync_updated before update on sync_session for each row execute function set_updated_at();
 create trigger quarantined_updated before update on quarantined_event for each row execute function set_updated_at();
 
--- Tablet life: install ID and key never change, end states are final, retirement is requested once.
+-- A used or cancelled code is final. (Unused expired or cancelled codes are deleted by the daily
+-- cleanup in 0010; a used code stays, because its device points at it.)
+create trigger code_final before update on device_enrolment_code
+  for each row when (old.status <> 'issued') execute function reject_change('code_final');
+
+-- Only an active vessel can enrol a tablet, and only with a code issued for that vessel.
+create function device_admit() returns trigger language plpgsql
+security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select from vessel where id = new.vessel_id and status = 'active') then
+    raise exception 'vessel_inactive' using errcode = 'P0001';
+  end if;
+  if not exists (select from device_enrolment_code where id = new.enrolment_code_id and vessel_id = new.vessel_id) then
+    raise exception 'code_other_vessel' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+create trigger device_admit before insert on device for each row execute function device_admit();
+
+-- Tablet life: identity, vessel, code and name never change; end states are final; retirement is
+-- requested once.
 create function device_guard() returns trigger language plpgsql as $$
 begin
   if old.status <> 'active' then
     raise exception 'device_final' using errcode = 'P0001';
   end if;
-  if new.install_id <> old.install_id or new.public_key <> old.public_key then
+  if new.install_id <> old.install_id or new.public_key <> old.public_key
+     or new.vessel_id <> old.vessel_id or new.enrolment_code_id <> old.enrolment_code_id
+     or new.tablet_code <> old.tablet_code or new.enrolled_at <> old.enrolled_at then
     raise exception 'device_identity_fixed' using errcode = 'P0001';
   end if;
   if new.retire_requested_at is distinct from old.retire_requested_at
@@ -137,56 +160,8 @@ begin
   return new;
 end $$;
 create trigger device_guard before update on device for each row execute function device_guard();
-
--- Either end state ends the tablet's assignment.
-create function device_end_assignment() returns trigger language plpgsql
-security definer set search_path = public, pg_temp as $$
-begin
-  update vessel_device_assignment
-     set unassigned_at = now(),
-         unassign_reason = case new.status when 'retired' then 'device_retired' else 'device_revoked' end
-   where device_id = new.id and unassigned_at is null;
-  return new;
-end $$;
-create trigger device_end_assignment after update of status on device
-  for each row when (new.status <> 'active') execute function device_end_assignment();
-
--- A used or cancelled code is final.
-create trigger code_final before update on device_enrolment_code
-  for each row when (old.status <> 'issued') execute function reject_change('code_final');
-
--- Only an active tablet on an active vessel, with a code issued for that vessel.
-create function assignment_admit() returns trigger language plpgsql
-security definer set search_path = public, pg_temp as $$
-begin
-  if not exists (select from device where id = new.device_id and status = 'active') then
-    raise exception 'device_not_active' using errcode = 'P0001';
-  end if;
-  if not exists (select from vessel where id = new.vessel_id and status = 'active') then
-    raise exception 'vessel_inactive' using errcode = 'P0001';
-  end if;
-  if not exists (select from device_enrolment_code where id = new.enrolment_code_id and vessel_id = new.vessel_id) then
-    raise exception 'code_other_vessel' using errcode = 'P0001';
-  end if;
-  return new;
-end $$;
-create trigger assignment_admit before insert on vessel_device_assignment
-  for each row execute function assignment_admit();
-
--- Vessel, tablet, code and start never change, and an ended assignment never reopens.
-create function assignment_guard() returns trigger language plpgsql as $$
-begin
-  if new.vessel_id <> old.vessel_id or new.device_id <> old.device_id
-     or new.enrolment_code_id <> old.enrolment_code_id or new.assigned_at <> old.assigned_at
-     or old.unassigned_at is not null then
-    raise exception 'assignment_fixed' using errcode = 'P0001';
-  end if;
-  return new;
-end $$;
-create trigger assignment_guard before update on vessel_device_assignment
-  for each row execute function assignment_guard();
-create trigger assignment_no_delete before delete on vessel_device_assignment
-  for each row execute function reject_change('assignment_fixed');
+create trigger device_no_delete before delete on device
+  for each row execute function reject_change('device_final');
 
 -- Closes whatever session the tablet left open.
 create function fail_open_sync(p_device uuid, p_reason text) returns void language sql
@@ -196,19 +171,15 @@ security definer set search_path = public, pg_temp as $$
    where device_id = p_device and status = 'in_progress'
 $$;
 
--- Admits only an active tablet on its active assignment. A repeated start inserts nothing;
--- a new start fails any session the tablet left open.
+-- Admits only an active tablet, for the vessel it was enrolled to. A repeated start inserts
+-- nothing; a new start fails any session the tablet left open.
 create function sync_admit() returns trigger language plpgsql
 security definer set search_path = public, pg_temp as $$
 begin
   if exists (select from sync_session where device_id = new.device_id and client_sync_id = new.client_sync_id) then
     return null;
   end if;
-  if not exists (
-    select from device d
-    join vessel_device_assignment a on a.device_id = d.id
-    where d.id = new.device_id and d.status = 'active'
-      and a.vessel_id = new.vessel_id and a.unassigned_at is null) then
+  if not exists (select from device where id = new.device_id and vessel_id = new.vessel_id and status = 'active') then
     raise exception 'device_not_active' using errcode = 'P0001';
   end if;
   perform fail_open_sync(new.device_id, 'replaced_by_new_session');

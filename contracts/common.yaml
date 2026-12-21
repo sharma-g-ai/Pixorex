@@ -1,32 +1,49 @@
 openapi: 3.1.0
 info:
   title: SeaStock MVP API - Shared basics
-  version: 0.2.0
+  version: 0.3.0
   contact:
     name: SeaStock backend team (Amzur)
-  summary: Auth, errors, paging, idempotency, IDs and shared types used by every SeaStock contract file.
+  summary: Auth, errors, paging, idempotency, IDs and shared types used by every SeaStock domain file.
   description: |
-    Every SeaStock contract file references this file. Change it only with agreement of all contract
+    Every SeaStock domain file references this file. Change it only with agreement of all contract
     owners (Backend Lead, Flutter developers, portal developers).
 
-    Sources: BRD v1.3 (21 Oct 2026), SeaStock Data Models V2 (16 tables, with the review of 2 Nov 2026), Jira PIX-58.
+    Sources: SeaStock Data Models v5 (16 tables in 6 domains, 10 Nov 2026), BRD v1.3 (21 Oct 2026),
+    the decisions of 5, 6 and 9 Nov 2026 recorded in docs/data-model-v5-open-points.md. Where the BRD
+    and v5 differ, v5 is followed.
 
     Rules for every endpoint:
     - Base path /api/v1. IDs are UUIDs. Times are UTC (RFC 3339); dates are YYYY-MM-DD.
-    - Two kinds of caller:
-      - Portal users (app_user): ppg_admin (every customer) or customer_admin (exactly one customer).
-        Their customer scope comes from the token's user, never from the request.
-      - Tablets (the enrolled device): role seastock_tablet. The vessel is the tablet's active
-        vessel_device_assignment, never a value sent by the tablet or read from paper.
+    - Volumes are liters only. Gallons in PPG's list are converted when the master list is loaded.
+    - Three kinds of caller:
+      - Portal users (app_user): ppg_admin (every customer; all PPG Admins are global) or
+        customer_admin (exactly one customer). Sign-in is SeaStock's own Keycloak; this API only
+        checks the access token. The customer scope comes from the token's user, never the request.
+      - Tablets (device): role seastock_tablet. The vessel is the one on the tablet's device row,
+        set at enrolment and never changed; never a value sent by the tablet or read from paper.
+      - The delivery note intake (system): the ERP side sending PDFs, with intakeKey. Audited with
+        actor system (v5 audit_log).
+    - CSV: list and roll-up endpoints return text/csv, unpaged, when asked with Accept: text/csv
+      (SD-6, decided 10 Nov).
     - Out-of-scope rows are invisible: a portal user asking for another customer's vessel gets 404.
     - Errors use RFC 9457 Problem Details (application/problem+json). The type URI is the stable
       error code, e.g. /problems/reason-required.
     - Retried creates carry Idempotency-Key (portal) or a client-made ID in the body (tablet:
-      client_sync_id, client_event_id, client_dn_id, client_txn_id, client_scan_id). The same ID
-      again returns the first result and changes nothing.
-    - The stock ledger is insert-only: a mistake is corrected by a new adjustment, never by an edit.
+      client_sync_id, client_event_id, client_txn_id). The same ID again returns the first result
+      and changes nothing.
+    - The stock ledger and check-ins are insert-only: a mistake is corrected by a new adjustment,
+      never by an edit.
     - Every operation lists x-roles, x-brd (BRD v1.3 requirement IDs), x-ticket and x-sprint. Open
-      points are marked x-decision-pending (SD-1 to SD-20 in README.md) and are not guessed.
+      points are marked x-decision-pending (SD numbers in README.md) and are not guessed.
+    - Any endpoint can also answer these, which depend on the deployment rather than the request:
+      - 503 /problems/<service>-not-configured: an outside service the endpoint needs (database,
+        identity, storage, extraction, mail, secret, intake) has no settings yet; nothing is
+        recorded.
+      - 502 /problems/identity-unavailable, /problems/storage-unavailable,
+        /problems/extraction-failed, /problems/mail-unavailable: that service did not answer, or
+        answered something unusable; the request changes nothing.
+      - 413 /problems/file-too-large: an uploaded file is over the size limit (25 MB by default).
 servers:
 - url: /api/v1
 tags:
@@ -62,21 +79,44 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Access token of a portal user (PPG Admin or Customer Admin) from the identity provider
-        (Pixorex auth). Carries the user (sub = app_user.external_subject).
-    tabletBearer:
-      type: http
-      scheme: bearer
+        Access token of a portal user (PPG Admin or Customer Admin) from SeaStock's own Keycloak.
+        The API finds the caller's app_user from the token. Only an active user passes.
+    tabletSignature:
+      type: apiKey
+      in: header
+      name: X-Signature
       description: |
-        Credential issued to an enrolled tablet (device.credential_hash stores its hash). Only an
-        active device on an active assignment passes. Token format and whether requests are also
-        signed with the device key are set by the authentication story SS-FND-US02 (SD-1).
+        Data Models v5: the tablet's key pair is its only credential. The private key stays in
+        Android Keystore or iOS Secure Enclave; the public_key sent at enrolment verifies every
+        signed call. There is no server-issued secret. Only an active device (status active) passes;
+        a retired or revoked tablet can no longer sync.
+
+        Format (SD-1, decided 10 Nov): ECDSA P-256 with SHA-256, the curve both Android Keystore and
+        the iOS Secure Enclave support. Every tablet call sends three headers:
+        - X-Device-Id: device.id from enrolment.
+        - X-Timestamp: the tablet clock, RFC 3339 UTC, signed with the call. It is not checked
+          against the server clock: tablet clocks drift (v5 records client_clock_at for this), and a
+          repeated upload is already harmless because every upload carries client IDs. Calls go
+          over TLS.
+        - X-Signature: base64 of the DER-encoded ECDSA signature (the form Android Keystore and the
+          iOS Security framework return) over these four lines joined by a newline: the HTTP method
+          in upper case, the path with its query string exactly as sent (starting /api/v1),
+          X-Timestamp, and the lower-case hex SHA-256 of the body (of an empty body for GET).
+        A wrong or missing signature, an unknown device or an inactive device gives 401.
+    intakeKey:
+      type: apiKey
+      in: header
+      name: X-Intake-Key
+      description: |
+        Server-to-server key for the delivery note intake, issued to the ERP side and kept out of
+        the code (an environment secret). A later channel adapter (e-mail inbox, file drop) runs
+        inside SeaStock and calls the same intake. Writes are audited with actor system.
   parameters:
     VesselId:
       name: vesselId
       in: path
       required: true
-      description: Vessel ID. Must be in the caller's customer scope (else 404).
+      description: Vessel ID (vessel.id, not the IMO number). Must be in the caller's customer scope (else 404).
       schema:
         $ref: '#/components/schemas/Uuid'
     IdempotencyKey:
@@ -97,6 +137,7 @@ components:
       name: limit
       in: query
       required: false
+      description: Page size. The portal shows lists in chunks of 10 with arrows (decision of 5 Nov).
       schema:
         type: integer
         minimum: 1
@@ -120,14 +161,14 @@ components:
       name: from
       in: query
       required: false
-      description: First day included (UTC date of recorded_at).
+      description: First day included (UTC date of the time field named by the endpoint).
       schema:
         $ref: '#/components/schemas/Date'
     To:
       name: to
       in: query
       required: false
-      description: Last day included (UTC date of recorded_at). Must not be before from (400).
+      description: Last day included (UTC date of the time field named by the endpoint). Must not be before from (400).
       schema:
         $ref: '#/components/schemas/Date'
     ComponentTypeFilter:
@@ -163,7 +204,7 @@ components:
               file:
                 type: string
                 format: binary
-                description: Excel (.xlsx) or CSV. Columns are provisional until the PPG files are in hand (SD-8).
+                description: Excel (.xlsx) or CSV. The columns are given by each import endpoint.
   schemas:
     Uuid:
       type: string
@@ -173,11 +214,11 @@ components:
       type: string
       format: date-time
       description: UTC, RFC 3339.
-      examples: ['2026-10-30T04:30:00Z']
+      examples: ['2026-11-10T04:30:00Z']
     Date:
       type: string
       format: date
-      examples: ['2026-10-30']
+      examples: ['2026-11-10']
     PageInfo:
       type: object
       required: [next_cursor]
@@ -185,36 +226,76 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Null when there are no more pages.
+    DocumentLink:
+      type: object
+      description: A short-lived download link to a delivery note PDF in object storage.
+      required: [url, expires_at]
+      properties:
+        url:
+          type: string
+          format: uri
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
     Role:
       type: string
-      description: app_user.role (Domain 1). Tablets are not app_users; they call with tabletBearer.
+      description: app_user.role (Domain 1). Tablets are not app_users; they call with tabletSignature.
       enum: [ppg_admin, customer_admin]
+    Region:
+      type: string
+      description: customer.region, required. A label and filter only; it gives no access scope.
+      enum: [EMEA, APAC, USCA]
+    ActiveStatus:
+      type: string
+      enum: [active, inactive]
     ArticleNumber:
       type: string
-      description: PPG article number, exactly 6 digits in the master list (format to confirm against the PPG Excel, SD-8).
-      pattern: ^[0-9]{6}$
+      description: PPG article number, 5 to 8 digits, kept as text so leading zeros survive.
+      pattern: ^[0-9]{5,8}$
       examples: ['179061']
     ImoNumber:
       type: string
-      description: The vessel ID. 7 digits with a valid IMO check digit.
-      pattern: ^[0-9]{7}$
+      description: |
+        vessel.imo_number in its one clean form: upper case, with spaces, punctuation and an "IMO"
+        prefix removed. Required and never blank. No check-digit rule (IMO formatting is
+        inconsistent). It is a looked-up value; the vessel's key is vessel.id.
+      pattern: ^[A-Z0-9]+$
       examples: ['9074729']
+    ImoInput:
+      type: string
+      description: |
+        An IMO number as typed or in the import file, e.g. "IMO 9074729" or "9074729". The API
+        stores it in the clean form (see ImoNumber); both of these are the same vessel. A value that
+        is blank after cleaning is refused (400 /problems/imo-required).
+      minLength: 1
+      examples: [IMO 9074729]
     ComponentType:
       type: string
-      description: 1K product = 1K component; 2K product = base or hardener (D-10).
-      enum: [1K, base, hardener]
+      description: article.component_type. Nullable on the article (not in PPG's list).
+      enum: [base, hardener, thinner, set, other]
+    ItemClass:
+      type: string
+      description: |
+        paint, or misc for non-paint items (scrapers, valves, pumps, gaskets and the like). Set at
+        import (misc = article number starting 600, or no volume) and editable. A misc item has no
+        unit volume, so its stock is counted in cans and its liters are null, never 0.
+      enum: [paint, misc]
+    ArticleStatus:
+      type: string
+      description: A retired article still matches scans (cans may still be on board).
+      enum: [active, retired]
     TxnType:
       type: string
       description: |
-        receipt (quantity > 0, from a delivery note line), baseline (> 0, opening stock),
+        receipt (quantity > 0, from a check-in line), baseline (> 0, opening stock),
         consumption (< 0), adjustment (either sign, reason required).
       enum: [receipt, baseline, consumption, adjustment]
     TxnSource:
       type: string
       description: |
-        dn_scan or review_match for a receipt; label_scan, manual_entry or review_match for a
-        baseline or consumption; manual_adjustment for an adjustment.
-      enum: [dn_scan, label_scan, manual_entry, manual_adjustment, review_match]
+        checkin or review_match for a receipt; label_scan, manual_entry or review_match for a
+        baseline or consumption; manual_adjustment for an adjustment. review_match is set exactly
+        when the row was posted from a held unrecognised scan.
+      enum: [checkin, label_scan, manual_entry, manual_adjustment, review_match]
     Origin:
       type: string
       description: device = uploaded by a tablet (names no person); portal = recorded by a PPG Admin or Customer Admin.
@@ -247,7 +328,7 @@ components:
           $ref: '#/components/schemas/CustomerRef'
     ArticleRef:
       type: object
-      required: [id, article_number, product_name, shade, product_type, component_type, pack_size, unit_volume_liters]
+      required: [id, article_number, product_name, item_class, shade, component_type, unit_volume_liters, status]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -255,30 +336,36 @@ components:
           $ref: '#/components/schemas/ArticleNumber'
         product_name:
           type: string
+          description: The article description in PPG's list.
           examples: [SIGMACOVER 350]
+        item_class:
+          $ref: '#/components/schemas/ItemClass'
         shade:
           type: [string, 'null']
-          description: Null for hardeners and thinners.
+          description: None for hardeners, thinners and misc items.
           examples: [Grey 5177]
-        product_type:
-          type: string
-          enum: [1K, 2K]
         component_type:
-          $ref: '#/components/schemas/ComponentType'
-        pack_size:
-          type: string
-          description: As printed.
-          examples: [20 L]
+          oneOf:
+          - $ref: '#/components/schemas/ComponentType'
+          - type: 'null'
         unit_volume_liters:
-          type: number
+          type: [number, 'null']
           exclusiveMinimum: 0
+          description: Liters per can, used to turn cans into liters. Null for misc items.
           examples: [20]
+        status:
+          $ref: '#/components/schemas/ArticleStatus'
     DeviceRef:
       type: object
-      required: [id, platform, model]
+      required: [id, tablet_code, platform, model]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
+        tablet_code:
+          type: string
+          description: Readable name, TAB- and four digits, given at enrolment and never changed.
+          pattern: ^TAB-[0-9]{4}$
+          examples: [TAB-0104]
         platform:
           type: string
           enum: [android, ios]
@@ -340,7 +427,7 @@ components:
           description: Same ID as in the audit log and server logs.
         errors:
           type: array
-          description: Field-level validation errors (400 only).
+          description: Field-level validation errors (400) or the rows that refused an import (422).
           items:
             type: object
             required: [field, message]
@@ -365,7 +452,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Missing, expired or revoked token; for a tablet also a retired or revoked device (/problems/device-not-active).
+      description: Missing, expired or invalid token or signature; for a tablet also a retired or revoked device (/problems/device-not-active).
       content:
         application/problem+json:
           schema:
@@ -392,6 +479,17 @@ components:
             $ref: '#/components/schemas/Problem'
     Conflict:
       description: Wrong state for this action, or idempotency conflict (/problems/idempotency-conflict).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: 'Too many attempts (enrolment attempt limit). Problem types: /problems/too-many-attempts. Retry-After says when to try again.'
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:

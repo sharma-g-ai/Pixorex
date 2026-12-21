@@ -1,0 +1,30 @@
+[project]
+name = "seastock-api"
+version = "0.3.0"
+requires-python = ">=3.12"
+# Pinned to the versions tested on 10 Nov 2026, so every build is the same. Raise them deliberately.
+dependencies = [
+  "fastapi==0.162.0",
+  "uvicorn==0.54.0",
+  "psycopg[binary]==3.3.8",
+  "python-multipart==0.0.33",   # file uploads: imports and the delivery note intake
+  "cryptography==50.0.2",       # verifying tablet signatures (ECDSA P-256)
+  "PyJWT==2.15.1",              # verifying Keycloak access tokens
+  "httpx==0.28.1",              # Keycloak admin API and the extraction service
+  "boto3==1.43.127",            # delivery note PDFs in S3-compatible object storage
+  "openpyxl==3.1.5",            # reading the Excel imports
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["seastock_api", "seastock_api.routers", "seastock_api.services"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

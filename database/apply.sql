@@ -11,4 +11,5 @@ begin;
 \i migrations/0007_audit.sql
 \i migrations/0008_functions.sql
 \i migrations/0009_permissions.sql
+\i migrations/0010_api_support.sql
 commit;

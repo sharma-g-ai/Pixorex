@@ -1,0 +1,982 @@
+openapi: 3.1.0
+info:
+  title: SeaStock MVP API - Domain 2, tablets, enrolment and sync
+  version: 0.3.0
+  contact:
+    name: SeaStock backend team (Amzur)
+  summary: Enrolment codes and the tablet list (portal), how a tablet enrols, how it uploads, and the held events.
+  description: |
+    Data Models v5 Domain 2: device, device_enrolment_code, sync_session, quarantined_event.
+    BRD v1.3 A-06, A-14, FR-10, FR-11.
+
+    Tablets. Each tablet has a readable name (tablet_code, TAB- and four digits) given when it
+    enrols. A tablet is bound to one vessel once, at enrolment; the vessel and the code used are on
+    the device row and never change. A vessel has one active tablet. To replace a working tablet, an
+    admin prepares the old one to retire; it uploads what it holds at its next succeeded sync, which
+    retires it, and only then can the new tablet enrol. A broken or lost tablet is retired at once.
+    Retired and revoked are final: the tablet can no longer sync.
+
+    Enrolment codes. 6 digits from a cryptographic random generator. Only a keyed hash is stored
+    (HMAC-SHA256 with a server secret), unique across the whole table, so the server draws again on a
+    clash (at most 3 tries); no list of codes is compared. Valid 72 hours by default. One open code
+    per vessel: issuing a new one cancels the open one. A used or cancelled code is final. A daily
+    cleanup deletes codes that expired or were cancelled without being used; used codes stay. The QR
+    and the typed code are the same code. Attempts are limited per install_id, and the crew's
+    confirm-vessel step is the second check.
+
+    Sync. One upload is one sync session:
+    1. POST /tablet/sync-sessions (client_sync_id makes a retried start safe)
+    2. POST /tablet/sync-sessions/{sessionId}/events, as many times as needed
+    3. POST /tablet/sync-sessions/{sessionId}/complete
+    Sync also carries delivery notes down: the tablet downloads the notes assigned to its vessel
+    (domain-4 file) and uploads its check-ins as events.
+
+    The server decides each event's outcome:
+    - applied: posted. A check-in posts one receipt per line received; an item posts one
+      transaction. A line or item whose article number is not in the master list is held as an
+      unrecognised scan (not in stock until a PPG Admin matches it); that is still applied.
+    - duplicate: already received earlier.
+    - quarantined: cannot be applied. Held in quarantined_event for an admin with one of seven
+      codes (checkin_exists, dn_not_assigned_to_vessel, baseline_closed, reason_required,
+      invalid_quantity, invalid_line_no, or the catch-all invalid_payload for anything else,
+      including an unknown event type or a malformed payload); the session still succeeds. A single
+      event is never rejected, so one bad event can never fail a sync. An unknown article number is
+      never quarantined.
+    - rejected: only events refused because the whole upload cannot be trusted (bad signature,
+      tablet not active, vessel mismatch). A session with any rejected event fails.
+    Only a succeeded session moves vessel.last_synced_at, sets device.first_synced_at, and retires
+    a tablet that was prepared for retirement.
+servers:
+- url: /api/v1
+tags:
+- name: Tablets
+- name: Enrolment
+- name: Sync
+- name: Review
+paths:
+  /devices:
+    get:
+      tags: [Tablets]
+      operationId: listDevices
+      summary: Tablets enrolled to vessels in the caller's scope
+      description: Screen - Customers & vessels > Tablets. Includes retired and revoked tablets.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/DeviceStatus'
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Device'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+  /devices/{deviceId}/request-retirement:
+    post:
+      tags: [Tablets]
+      operationId: requestDeviceRetirement
+      summary: Prepare a working tablet to retire after its next sync
+      description: request_device_retirement(). Sets retire_requested_at once; the tablet stays active and retires after its next succeeded sync. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Prepared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Not active, or already prepared. Problem types: /problems/device-not-active, /problems/device-already-retiring.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /devices/{deviceId}/retire:
+    post:
+      tags: [Tablets]
+      operationId: retireDevice
+      summary: Retire a broken or lost tablet at once
+      description: |
+        retire_device(). The tablet retires at once and its pairing ends; it can no longer sync, so
+        anything still on it is not uploaded. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Retired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Already retired or revoked. Problem types: /problems/device-not-active.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /devices/{deviceId}/revoke:
+    post:
+      tags: [Tablets]
+      operationId: revokeDevice
+      summary: Revoke a tablet, which stops it syncing
+      description: Sets revoked_at and a non-blank revoke_reason; the pairing ends. Anything not yet uploaded stays on the tablet. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+            examples:
+              lost:
+                value:
+                  reason: Tablet lost overboard
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Already retired or revoked. Problem types: /problems/device-not-active.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /vessels/{vesselId}/enrolment-codes:
+    post:
+      tags: [Tablets]
+      operationId: issueEnrolmentCode
+      summary: Issue a one-time 6-digit code to pair a tablet with a vessel
+      description: |
+        issue_enrolment_code(). Valid 72 hours by default. Cancels the vessel's open code. The vessel
+        must be active. A code can be issued while the old tablet is still active, but it only works
+        once that tablet has retired. The response is the only time the code is shown. Writes an
+        audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      responses:
+        '201':
+          description: Issued
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/EnrolmentCode'
+                - type: object
+                  required: [code]
+                  properties:
+                    code:
+                      $ref: '#/components/schemas/EnrolmentCodeValue'
+              examples:
+                issued:
+                  value:
+                    id: 2e9a3c54-5e77-4b60-8f2d-8b4c0d3e1a23
+                    code: '482913'
+                    issued_by: {id: 3f1c9a52-7d2e-4b8a-9c11-0a6e5b2f4d10, full_name: Dana Whitfield, role: ppg_admin}
+                    issued_at: '2026-11-10T09:00:00Z'
+                    expires_at: '2026-11-13T09:00:00Z'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'The vessel is inactive, or same Idempotency-Key with a different body. Problem types: /problems/vessel-inactive, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /enrolment-codes/{codeId}/cancel:
+    post:
+      tags: [Tablets]
+      operationId: cancelEnrolmentCode
+      summary: Cancel an open code
+      description: Sets status cancelled and cancelled_at. A cancelled code is final. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - name: codeId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '204':
+          description: Cancelled
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Already used or cancelled. Problem types: /problems/code-not-open.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /tablet/enrolment/check:
+    post:
+      tags: [Enrolment]
+      operationId: checkEnrolmentCode
+      summary: Check a code before the crew confirms the vessel
+      description: |
+        check_enrolment_code(). Needs a network connection. Always 200 with a result while within
+        the attempt limit. The vessel name, IMO and customer are returned only when the code is
+        valid, so the crew can confirm the vessel; cancelling then binds nothing. Attempts count per
+        install_id: 5 per 15 minutes across this call and enrolDevice (the value v5 gives), then
+        429.
+      x-roles: [public]
+      x-brd: [A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, install_id]
+              additionalProperties: false
+              properties:
+                code:
+                  $ref: '#/components/schemas/EnrolmentCodeValue'
+                install_id:
+                  $ref: '#/components/schemas/InstallId'
+            examples:
+              typed:
+                value:
+                  code: '482913'
+                  install_id: 0f3c1a7e-52ab-4d9c-8e11-6b2f7c9d1e30
+      responses:
+        '200':
+          description: The result of the check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, vessel]
+                properties:
+                  result:
+                    $ref: '#/components/schemas/EnrolmentCheckResult'
+                  vessel:
+                    description: Only when result is ok.
+                    oneOf:
+                    - $ref: ./common.yaml#/components/schemas/VesselRef
+                    - type: 'null'
+              examples:
+                ok:
+                  value:
+                    result: ok
+                    vessel: {id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d, imo_number: '9074729', name: MV Alpha One, customer: {id: 8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d, customer_code: C-1001, name: Alpha Shipping}}
+                retiring:
+                  value:
+                    result: vessel_tablet_retiring
+                    vessel: null
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '429':
+          $ref: ./common.yaml#/components/responses/TooManyRequests
+  /tablet/enrolment:
+    post:
+      tags: [Enrolment]
+      operationId: enrolDevice
+      summary: Bind this tablet to the confirmed vessel
+      description: |
+        enrol_device(). Repeats the checks under a lock and is retry-safe: the same install
+        confirming again gets its device back. Only an active vessel can enrol a tablet. Gives the
+        tablet its tablet_code. Stores public_key, which verifies every signed call afterwards; no
+        secret is returned (there is no server-issued credential). An unlisted model gets
+        model_supported false: a warning, not a block. Marks the code used. Shares the attempt limit
+        of checkEnrolmentCode (5 per install_id per 15 minutes). Writes an audit row
+        (device_enrolled).
+      x-roles: [public]
+      x-brd: [A-06, A-14]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, install_id, public_key, platform, model, os_version, app_version]
+              additionalProperties: false
+              properties:
+                code:
+                  $ref: '#/components/schemas/EnrolmentCodeValue'
+                install_id:
+                  $ref: '#/components/schemas/InstallId'
+                public_key:
+                  type: string
+                  minLength: 1
+                  description: ECDSA P-256 public key, SubjectPublicKeyInfo, base64. The private key stays in Android Keystore or iOS Secure Enclave. Unique; never changes.
+                platform:
+                  type: string
+                  enum: [android, ios]
+                model:
+                  type: string
+                os_version:
+                  type: string
+                app_version:
+                  type: string
+            examples:
+              android:
+                value:
+                  code: '482913'
+                  install_id: 0f3c1a7e-52ab-4d9c-8e11-6b2f7c9d1e30
+                  public_key: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
+                  platform: android
+                  model: Samsung Galaxy Tab Active5
+                  os_version: '14'
+                  app_version: 1.0.3
+      responses:
+        '201':
+          description: Enrolled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device, vessel]
+                properties:
+                  device:
+                    $ref: '#/components/schemas/Device'
+                  vessel:
+                    $ref: ./common.yaml#/components/schemas/VesselRef
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '409':
+          description: 'The code or vessel failed the checks, or this install_id or public_key already enrolled a tablet with another code (a reinstalled app makes a new install_id and key). Problem types: /problems/code-unknown, /problems/code-used, /problems/code-cancelled, /problems/code-expired, /problems/vessel-inactive, /problems/vessel-has-active-tablet, /problems/vessel-tablet-retiring, /problems/device-already-enrolled.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '429':
+          $ref: ./common.yaml#/components/responses/TooManyRequests
+  /tablet/sync-sessions:
+    post:
+      tags: [Sync]
+      operationId: startSyncSession
+      summary: Start an upload
+      description: |
+        Creates a sync_session for the calling tablet and its vessel. client_sync_id is unique per
+        tablet: the same ID again returns the existing session (200) and inserts nothing. Starting a
+        new session fails any open session of the same tablet. Only an active tablet. A tablet
+        prepared for retirement stays active, so it syncs as usual; that sync is its last.
+      x-roles: [tablet]
+      x-brd: [FR-10, FR-11]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - tabletSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_sync_id, client_clock_at, app_version]
+              additionalProperties: false
+              properties:
+                client_sync_id:
+                  $ref: ./common.yaml#/components/schemas/Uuid
+                client_clock_at:
+                  $ref: ./common.yaml#/components/schemas/Timestamp
+                  description: The tablet's clock when the session starts.
+                app_version:
+                  type: string
+                  examples: [1.0.3]
+            examples:
+              start:
+                value:
+                  client_sync_id: 6a1d2c8e-0f4b-4f7e-9a3d-2b7c9e1f0a55
+                  client_clock_at: '2026-11-10T09:15:00Z'
+                  app_version: 1.0.3
+      responses:
+        '201':
+          description: Started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncSession'
+        '200':
+          description: Same client_sync_id as an earlier start; that session is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncSession'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+  /tablet/sync-sessions/{sessionId}/events:
+    post:
+      tags: [Sync]
+      operationId: uploadSyncEvents
+      summary: Upload a batch of events (up to 200)
+      description: |
+        Each event is handled on its own; one bad event never blocks the others. The answer lists
+        one result per event, in the order sent. Send in recorded order (oldest first), at most 200
+        events per call. Event types: checkin (domain-4 file), item and adjustment (domain-5 file).
+
+        baseline_closed: vessel.baseline_batch_id is set once, with baseline_captured_at, when the
+        first baseline posts. After that, a baseline line from another client_batch_id is held as
+        baseline_closed; lines of that first batch still post when they arrive in a later call.
+        Opening stock is a one-time capture (BRD FR-08); later corrections are adjustments.
+      x-roles: [tablet]
+      x-brd: [FR-02, FR-03, FR-04, FR-05, FR-07, FR-08, FR-11, FR-12, FR-13]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - tabletSignature: []
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              additionalProperties: false
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    $ref: '#/components/schemas/SyncEvent'
+            examples:
+              checkinAndConsumption:
+                summary: A check-in of an assigned delivery note and one consumption scan
+                value:
+                  events:
+                  - event_type: checkin
+                    client_event_id: 0c7e1a32-3c55-4f4e-8d0b-6f2f8a1b9e01
+                    delivery_note_id: 8d2e0a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b
+                    started_at: '2026-11-08T10:02:00Z'
+                    completed_at: '2026-11-08T10:40:00Z'
+                    lines:
+                    - {line_no: 1, article_number: '179061', received_qty: 8, batch_number: B789201}
+                    - {line_no: 2, article_number: '184102', received_qty: 3, reason: One can dented and leaking; not taken into the locker.}
+                    - {line_no: 3, article_number: '181201', received_qty: 2, reason: Delivered with this order but not listed on the note.}
+                  - event_type: item
+                    client_event_id: 1d8f2b43-4d66-4a5f-9e1c-7a3b9c2d0f12
+                    client_txn_id: 2e9a3c54-5e77-4b60-8f2d-8b4c0d3e1a23
+                    kind: consumption
+                    source: label_scan
+                    article_number: '179061'
+                    quantity_cans: 2
+                    recorded_at: '2026-11-09T07:55:00Z'
+      responses:
+        '200':
+          description: One result per event, in the order sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EventResult'
+              examples:
+                mixed:
+                  value:
+                    results:
+                    - client_event_id: 0c7e1a32-3c55-4f4e-8d0b-6f2f8a1b9e01
+                      outcome: applied
+                      posted: {transactions: 3, unrecognised_scans: 0}
+                    - client_event_id: 1d8f2b43-4d66-4a5f-9e1c-7a3b9c2d0f12
+                      outcome: applied
+                      posted: {transactions: 1, unrecognised_scans: 0}
+        '400':
+          description: 'The request is not an events list at all (empty, more than 200, not JSON). Problem types: /problems/validation. Single bad events are answered per event, not with 400.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'The session is already finished. Problem types: /problems/session-finished.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /tablet/sync-sessions/{sessionId}/complete:
+    post:
+      tags: [Sync]
+      operationId: completeSyncSession
+      summary: Finish an upload
+      description: |
+        The tablet says how many events it sent. The session succeeds only when the server received
+        that many, none was rejected, and applied + duplicate + quarantined = received. A succeeded
+        session sets vessel.last_synced_at (and device.first_synced_at the first time), and retires a
+        tablet that was prepared for retirement. Completing a finished session again returns it
+        unchanged.
+      x-roles: [tablet]
+      x-brd: [FR-11, FR-20]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - tabletSignature: []
+      parameters:
+      - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events_sent]
+              additionalProperties: false
+              properties:
+                events_sent:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Finished (succeeded or failed; see status and counts).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncSession'
+              examples:
+                succeeded:
+                  value:
+                    id: 5f0e4c2a-8b1d-4e6f-9a7c-3d2b1e0f9a88
+                    status: succeeded
+                    started_at: '2026-11-10T09:15:02Z'
+                    completed_at: '2026-11-10T09:15:20Z'
+                    events_received: 2
+                    events_applied: 2
+                    events_duplicate: 0
+                    events_quarantined: 0
+                    events_rejected: 0
+                    vessel_last_synced_at: '2026-11-10T09:15:20Z'
+                    device_status: active
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /quarantined-events:
+    get:
+      tags: [Review]
+      operationId: listQuarantinedEvents
+      summary: Uploaded events held because they broke a rule (portal)
+      description: |
+        Screen: Overview > held sync events (the review queue). Each shows the event exactly as sent
+        and why it was held. Unknown article numbers are not here; they are unrecognised scans
+        (domain-5 file). A customer_admin sees their own vessels' events but cannot close them (5 Nov
+        screens: view-review for both roles, close-held-events for PPG Admins only).
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-11]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [open, resolved, dismissed]
+          default: open
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuarantinedEvent'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /quarantined-events/{eventId}/close:
+    post:
+      tags: [Review]
+      operationId: closeQuarantinedEvent
+      summary: Close a held event as resolved or dismissed, with a note
+      description: |
+        Closing posts nothing to stock: the fix itself is done another way (e.g. a stock
+        adjustment). Sets status, resolved_by, resolved_at and a non-blank resolution_note together
+        and writes an audit row. A closed event is final. PPG Admins only (5 Nov screens:
+        close-held-events).
+      x-roles: [ppg_admin]
+      x-brd: [FR-11]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome, resolution_note]
+              additionalProperties: false
+              properties:
+                outcome:
+                  type: string
+                  enum: [resolved, dismissed]
+                resolution_note:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuarantinedEvent'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Already closed. Problem types: /problems/already-closed.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+components:
+  securitySchemes:
+    portalBearer:
+      $ref: ./common.yaml#/components/securitySchemes/portalBearer
+    tabletSignature:
+      $ref: ./common.yaml#/components/securitySchemes/tabletSignature
+  parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema:
+        $ref: ./common.yaml#/components/schemas/Uuid
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: A sync session of the calling tablet (another tablet's session is 404).
+      schema:
+        $ref: ./common.yaml#/components/schemas/Uuid
+  schemas:
+    EnrolmentCodeValue:
+      type: string
+      description: 6 digits. Shown once, as text and as a QR; both are this value.
+      pattern: ^[0-9]{6}$
+      examples: ['482913']
+    InstallId:
+      type: string
+      minLength: 1
+      description: Random, made by the app at install; no IMEI. The stable identity of the install; enrolment retries and attempt limits are keyed on it.
+    EnrolmentCheckResult:
+      type: string
+      enum: [ok, code_unknown, code_used, code_cancelled, code_expired, vessel_inactive, vessel_has_active_tablet, vessel_tablet_retiring]
+    EnrolmentCode:
+      type: object
+      required: [id, issued_by, issued_at, expires_at]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        issued_by:
+          $ref: ./common.yaml#/components/schemas/UserRef
+        issued_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        expires_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+    DeviceStatus:
+      type: string
+      description: device.status (active, retired, revoked). retiring = active, and prepared to retire after its next succeeded sync (retire_requested_at set).
+      enum: [active, retiring, retired, revoked]
+    Device:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/DeviceRef
+      - type: object
+        required: [status, model_supported, os_version, app_version, vessel, enrolled_at, first_synced_at, retire_requested_at, retired_at, revoked_at, revoke_reason]
+        properties:
+          status:
+            $ref: '#/components/schemas/DeviceStatus'
+          model_supported:
+            type: boolean
+            description: Whether the model is on the supported list. An unlisted model is a warning, not a block.
+          os_version:
+            type: string
+          app_version:
+            type: string
+          vessel:
+            $ref: ./common.yaml#/components/schemas/VesselRef
+            description: The vessel it was enrolled to; never changes.
+          enrolled_at:
+            $ref: ./common.yaml#/components/schemas/Timestamp
+          first_synced_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          retire_requested_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          retired_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          revoked_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          revoke_reason:
+            type: [string, 'null']
+    ActiveDevice:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/DeviceRef
+      - type: object
+        required: [app_version, enrolled_at, retire_requested_at]
+        properties:
+          app_version:
+            type: string
+          enrolled_at:
+            $ref: ./common.yaml#/components/schemas/Timestamp
+          retire_requested_at:
+            description: Set when it is prepared to retire after its next sync.
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+    SyncSession:
+      type: object
+      required: [id, status, started_at, completed_at, events_received, events_applied, events_duplicate, events_quarantined, events_rejected, vessel_last_synced_at, device_status]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        status:
+          type: string
+          enum: [in_progress, succeeded, failed]
+        started_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        completed_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        events_received:
+          type: integer
+        events_applied:
+          type: integer
+        events_duplicate:
+          type: integer
+        events_quarantined:
+          type: integer
+        events_rejected:
+          type: integer
+        vessel_last_synced_at:
+          description: The vessel's last succeeded sync after this call.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        device_status:
+          $ref: '#/components/schemas/DeviceStatus'
+          description: The calling tablet after this call. retiring = prepared to retire, so the next succeeded sync is its last; retired after completing that sync (v5 tablet screen "final sync").
+    SyncEvent:
+      description: One record the crew confirmed on the tablet.
+      oneOf:
+      - $ref: ./domain-4-delivery-notes.yaml#/components/schemas/CheckinEvent
+      - $ref: ./domain-5-stock-ledger.yaml#/components/schemas/ItemEvent
+      - $ref: ./domain-5-stock-ledger.yaml#/components/schemas/AdjustmentEvent
+      discriminator:
+        propertyName: event_type
+        mapping:
+          checkin: ./domain-4-delivery-notes.yaml#/components/schemas/CheckinEvent
+          item: ./domain-5-stock-ledger.yaml#/components/schemas/ItemEvent
+          adjustment: ./domain-5-stock-ledger.yaml#/components/schemas/AdjustmentEvent
+    HeldErrorCode:
+      type: string
+      description: |
+        quarantined_event.error_code (check constraint). invalid_line_no = a line number repeated in a
+        check-in. invalid_payload = the catch-all: any event the server cannot apply for any other
+        reason, including an unknown event_type, a malformed payload or a rule added later.
+      enum: [checkin_exists, dn_not_assigned_to_vessel, baseline_closed, reason_required, invalid_quantity, invalid_line_no, invalid_payload]
+    EventResult:
+      type: object
+      required: [client_event_id, outcome]
+      properties:
+        client_event_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        outcome:
+          type: string
+          description: rejected only when the whole upload cannot be trusted (bad signature, tablet not active, vessel mismatch); a single bad event is quarantined.
+          enum: [applied, duplicate, quarantined, rejected]
+        posted:
+          type: object
+          description: For applied events.
+          properties:
+            transactions:
+              type: integer
+              description: Ledger rows posted.
+            unrecognised_scans:
+              type: integer
+              description: Lines or items held because their article number is not in the master list.
+        error_code:
+          description: For quarantined events. Null otherwise.
+          oneOf:
+          - $ref: '#/components/schemas/HeldErrorCode'
+          - type: 'null'
+        error_detail:
+          type: [object, 'null']
+          description: For quarantined and rejected events, more about why (JSON, as quarantined_event.error_detail).
+    QuarantinedEvent:
+      type: object
+      required: [id, event_type, vessel, device, summary, payload, error_code, error_detail, created_at, status, resolved_by, resolved_at, resolution_note]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        event_type:
+          type: string
+          enum: [checkin, item, adjustment, unknown]
+        vessel:
+          $ref: ./common.yaml#/components/schemas/VesselRef
+        device:
+          $ref: ./common.yaml#/components/schemas/DeviceRef
+        summary:
+          type: string
+          description: One readable line made by the server from the payload.
+          examples: [Check-in of delivery note 5324650871, 3 lines, 18 cans]
+        payload:
+          type: object
+          description: The event exactly as the tablet sent it.
+        error_code:
+          $ref: '#/components/schemas/HeldErrorCode'
+        error_detail:
+          type: [object, 'null']
+          description: More about the rule broken (JSON).
+        created_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: When the server held it.
+        status:
+          type: string
+          enum: [open, resolved, dismissed]
+        resolved_by:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/UserRef
+          - type: 'null'
+        resolved_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        resolution_note:
+          type: [string, 'null']

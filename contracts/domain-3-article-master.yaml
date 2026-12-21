@@ -1,0 +1,334 @@
+openapi: 3.1.0
+info:
+  title: SeaStock MVP API - Domain 3, article master
+  version: 0.3.0
+  contact:
+    name: SeaStock backend team (Amzur)
+  summary: The master item list, adding, editing and retiring articles, the bulk load, and the tablet's download.
+  description: |
+    Data Models v5 Domain 3: article. BRD v1.3 FR-25 and section 8.
+
+    The article number ties a can label, a delivery note line and the master item list together;
+    matching is by exact article number only. Only the article number and the product name are
+    required, because the master list will change; the product name is the article description.
+    A PPG Admin adds, edits and retires articles (Retire is inside Edit, decision of 5 Nov). An
+    article is never deleted and its number never changes, because stock and history are tied to it.
+    A retired article still matches scans, since cans may still be on board.
+
+    Volumes are liters only: articles PPG lists in gallons are converted when loaded (1 US gallon =
+    3.785411784 L). Misc items (non-paint, about 354 rows in PPG's list) have no unit volume, so
+    their stock is counted in cans and liters stay empty, never 0. The label schema is deferred
+    until PPG confirms it is needed, so it has no endpoints.
+servers:
+- url: /api/v1
+tags:
+- name: Articles
+- name: Tablet
+paths:
+  /articles:
+    get:
+      tags: [Articles]
+      operationId: listArticles
+      summary: The master item list
+      description: Screens - Products; the article pickers in Adjust stock and Match to article.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-25]
+      x-ticket: PIX-62
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/ComponentTypeFilter
+      - name: item_class
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/ItemClass
+      - name: status
+        in: query
+        required: false
+        description: Omit for both.
+        schema:
+          $ref: ./common.yaml#/components/schemas/ArticleStatus
+      - name: q
+        in: query
+        required: false
+        description: Search article number, product name or shade.
+        schema:
+          type: string
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticlePage'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+    post:
+      tags: [Articles]
+      operationId: createArticle
+      summary: Add an article
+      description: |
+        article_number is 5 to 8 digits and unique. product_name (the article description) is
+        required and not blank; everything else is optional. item_class defaults to paint.
+        unit_volume_liters, when set, is more than 0. Writes an audit row.
+      x-roles: [ppg_admin]
+      x-brd: [FR-25]
+      x-ticket: PIX-70
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [article_number, product_name]
+              additionalProperties: false
+              properties:
+                article_number:
+                  $ref: ./common.yaml#/components/schemas/ArticleNumber
+                product_name:
+                  type: string
+                  minLength: 1
+                item_class:
+                  $ref: ./common.yaml#/components/schemas/ItemClass
+                shade:
+                  type: [string, 'null']
+                component_type:
+                  oneOf:
+                  - $ref: ./common.yaml#/components/schemas/ComponentType
+                  - type: 'null'
+                unit_volume_liters:
+                  type: [number, 'null']
+                  exclusiveMinimum: 0
+            examples:
+              base:
+                value:
+                  article_number: '179061'
+                  product_name: SIGMACOVER 350
+                  item_class: paint
+                  shade: Grey 5177
+                  component_type: base
+                  unit_volume_liters: 20
+      responses:
+        '201':
+          description: Added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Article'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'Article number already used. Problem types: /problems/article-number-in-use, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /articles/{articleId}:
+    patch:
+      tags: [Articles]
+      operationId: updateArticle
+      summary: Edit an article, or retire it or make it active again
+      description: |
+        The Products Edit dialog, PPG Admin only; Retire is inside it (decisions of 5 Nov). Only the
+        fields sent change. The article number never changes. status retired sets retired_at; active
+        again clears it. Liters on the ledger are a snapshot taken at posting, so a changed
+        unit_volume_liters never rewrites history. Writes an audit row (article_edited or
+        article_retired).
+      x-roles: [ppg_admin]
+      x-brd: [FR-25]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - name: articleId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                product_name:
+                  type: string
+                  minLength: 1
+                item_class:
+                  $ref: ./common.yaml#/components/schemas/ItemClass
+                shade:
+                  type: [string, 'null']
+                component_type:
+                  oneOf:
+                  - $ref: ./common.yaml#/components/schemas/ComponentType
+                  - type: 'null'
+                unit_volume_liters:
+                  type: [number, 'null']
+                  exclusiveMinimum: 0
+                status:
+                  $ref: ./common.yaml#/components/schemas/ArticleStatus
+            examples:
+              retire:
+                value:
+                  status: retired
+              fixName:
+                value:
+                  product_name: SIGMACOVER 350 GREY
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Article'
+        '400':
+          description: 'Invalid input, including any attempt to send article_number. Problem types: /problems/validation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /articles/import:
+    post:
+      tags: [Articles]
+      operationId: importArticles
+      summary: Bulk load articles from PPG's master list file
+      description: |
+        Columns as in PPG's file (PPG PMC Article Numbers Master List): Article, Article Description,
+        Volume, Volume Unit, Weight, Weight Unit, Ext Mat Grp Des.
+        - Article -> article_number (5 to 8 digits).
+        - Article Description -> product_name, with leading and trailing spaces trimmed.
+        - Volume with Volume Unit L, or GLL converted at 3.785411784 L per US gallon ->
+          unit_volume_liters. No unit or no volume -> null.
+        - item_class: misc when the article number starts with 600 or there is no volume, else paint.
+        - shade and component_type are not in the file and stay null. Weight, Weight Unit and
+          Ext Mat Grp Des have no column in v5 and are not stored.
+        All-or-nothing (SD-16, decided 10 Nov): one bad row (an article number that is not 5 to 8
+        digits, a number repeated in the file, a blank description, a volume that is not a number
+        or below 0, or a unit other than L, GLL or blank) refuses the whole file with 422 and names
+        the row; nothing is loaded. A new article number is added. An article already on the list
+        is left as it is, so edits made in the portal (updateArticle) are never undone by a re-run;
+        updated is always 0. Articles missing from the file stay on the list (never deleted). Use
+        dry_run=true to preview. Writes an audit row.
+
+        Why: PPG's file "PPG PMC Article Numbers Master List 10.6.26_shared.xlsx" (18,641 rows) has
+        no row that breaks these rules (checked 10 Nov), so refusing
+        costs nothing on the real file, while loading only the good rows would leave silent gaps
+        that turn every scan of a missing article into an unrecognised scan. The vessel import is
+        all-or-nothing too.
+      x-roles: [ppg_admin]
+      x-brd: [FR-25]
+      x-ticket: PIX-70
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/DryRun
+      requestBody:
+        $ref: ./common.yaml#/components/requestBodies/ImportFile
+      responses:
+        '200':
+          description: Loaded, or with dry_run the preview
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/ImportResult
+              examples:
+                preview:
+                  value:
+                    dry_run: true
+                    added: 18641
+                    updated: 0
+                    skipped: []
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '422':
+          $ref: ./common.yaml#/components/responses/ImportRefused
+  /tablet/articles:
+    get:
+      tags: [Tablet]
+      operationId: listTabletArticles
+      summary: Download the master item list to the tablet
+      description: |
+        First sync and later refreshes, so the tablet can match article numbers offline. Includes
+        retired articles, which still match scans. changed_since returns only articles added or
+        changed after that time.
+      x-roles: [tablet]
+      x-brd: [FR-02, FR-09, FR-25]
+      x-ticket: PIX-58
+      x-sprint: To confirm
+      security:
+      - tabletSignature: []
+      parameters:
+      - name: changed_since
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticlePage'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+components:
+  securitySchemes:
+    portalBearer:
+      $ref: ./common.yaml#/components/securitySchemes/portalBearer
+    tabletSignature:
+      $ref: ./common.yaml#/components/securitySchemes/tabletSignature
+  schemas:
+    Article:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/ArticleRef
+      - type: object
+        required: [retired_at, updated_at]
+        properties:
+          retired_at:
+            description: Set when retired; cleared if made active again.
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          updated_at:
+            $ref: ./common.yaml#/components/schemas/Timestamp
+    ArticlePage:
+      type: object
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Article'
+        page:
+          $ref: ./common.yaml#/components/schemas/PageInfo

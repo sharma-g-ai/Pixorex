@@ -1,4 +1,6 @@
 -- Domain 6: audit (1 table), partitioned by month. A row outside every partition is refused.
+-- Each entry names the vessel and customer it is about, so a Customer Admin sees only their own
+-- vessels' entries; customer-level entries have a customer and no vessel.
 
 create table audit_log (
   id              uuid not null default gen_random_uuid(),
@@ -6,7 +8,8 @@ create table audit_log (
   actor_type      text not null check (actor_type in ('user', 'device', 'system')),
   actor_user_id   uuid references app_user,
   actor_device_id uuid references device,
-  actor_vessel_id uuid references vessel,
+  vessel_id       uuid references vessel,
+  customer_id     uuid references customer,
   category        text not null check (category in ('users', 'customers_vessels', 'devices', 'articles', 'delivery_notes', 'inventory', 'sync')),
   action          text not null check (has_text(action)),
   entity_type     text,
@@ -16,9 +19,11 @@ create table audit_log (
   primary key (occurred_at, id),
   constraint audit_actor check (
     (actor_type = 'user' and actor_user_id is not null and actor_device_id is null)
-    or (actor_type = 'device' and actor_device_id is not null and actor_vessel_id is not null and actor_user_id is null)
+    or (actor_type = 'device' and actor_device_id is not null and vessel_id is not null and actor_user_id is null)
     or (actor_type = 'system' and actor_user_id is null and actor_device_id is null))
 ) partition by range (occurred_at);
+create index audit_vessel_idx on audit_log (vessel_id, occurred_at desc);
+create index audit_customer_idx on audit_log (customer_id, occurred_at desc);
 
 create trigger audit_insert_only before update or delete on audit_log
   for each row execute function reject_change('audit_insert_only');
@@ -46,15 +51,17 @@ end $$;
 
 select ensure_audit_log_partitions();
 
--- The one place the database writes an audit row.
+-- The one place the database writes an audit row. The customer comes from the vessel unless a
+-- customer-level entry names it.
 create function write_audit(p_actor_type text, p_user uuid, p_device uuid, p_vessel uuid, p_category text,
                             p_action text, p_entity_type text, p_entity_id uuid, p_summary text,
-                            p_details jsonb default '{}') returns void
+                            p_details jsonb default '{}', p_customer uuid default null) returns void
 language sql security definer set search_path = public, pg_temp as $$
-  insert into audit_log (actor_type, actor_user_id, actor_device_id, actor_vessel_id, category, action,
+  insert into audit_log (actor_type, actor_user_id, actor_device_id, vessel_id, customer_id, category, action,
                          entity_type, entity_id, summary, details)
-  values (p_actor_type, p_user, p_device, p_vessel, p_category, p_action, p_entity_type, p_entity_id::text,
-          p_summary, p_details)
+  values (p_actor_type, p_user, p_device, p_vessel,
+          coalesce(p_customer, (select customer_id from vessel where id = p_vessel)),
+          p_category, p_action, p_entity_type, p_entity_id::text, p_summary, p_details)
 $$;
 
 -- Tablet events the database decides itself: a finished sync, and retiring after the final one.

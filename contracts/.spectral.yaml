@@ -1,0 +1,36 @@
+extends: ["spectral:oas"]
+rules:
+  # Every operation must list allowed roles, BRD requirements, ticket and sprint.
+  seastock-x-roles:
+    description: Operation must declare x-roles.
+    given: "$.paths[*][get,post,put,patch,delete]"
+    severity: error
+    then:
+      field: x-roles
+      function: truthy
+  seastock-x-brd:
+    description: Operation must link BRD v1.3 requirements in x-brd (or [none]).
+    given: "$.paths[*][get,post,put,patch,delete]"
+    severity: error
+    then:
+      field: x-brd
+      function: truthy
+  # Paths are lowercase kebab-case with camelCase params.
+  seastock-path-kebab:
+    description: Path segments must be kebab-case.
+    given: "$.paths[*]~"
+    severity: error
+    then:
+      function: pattern
+      functionOptions:
+        match: "^(/([a-z0-9-]+|\\{[a-zA-Z]+\\}))+$"
+  # Errors must use RFC 9457 problem+json.
+  seastock-error-problem-json:
+    description: 4xx/5xx inline responses must use application/problem+json.
+    given: "$.paths[*][*].responses[?(@property >= '400')].content"
+    severity: error
+    then:
+      field: application/problem+json
+      function: truthy
+  operation-tag-defined: off
+  operation-description: off

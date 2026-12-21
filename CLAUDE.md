@@ -15,7 +15,8 @@ static portal POC (`client_portal_poc/`), Supabase setup and the delivery note h
 A 17-screen version lives in `C:\atg\ppg-seastock` (port 5180). It is reference only; the team is
 comparing the two.
 
-The BRD (now v1.3) and SeaStock Data Models V2 are not in the repo. `web/` and `contracts/` both follow V2. Their IDs are used
+The BRD (now v1.3) and SeaStock Data Models (V2, now v5) are not in the repo. `web/`, `database/` and `api/` follow V2;
+`contracts/` follows v5 (10 Nov). Their IDs are used
 throughout the code and docs: `FR-nn` requirements, `A-nn` assumptions, `D-nn` decisions, and `SD-n`
 contract decisions pending. `docs/screens.md` maps screens to the BRD and lists the open questions
 for PPG.
@@ -47,11 +48,11 @@ Contracts, from the repo root (needs PyYAML):
 
 ```
 python contracts/check.py                                  # refs, labels, path params, unique operationIds
-npx @stoplight/spectral-cli lint contracts/*.yaml          # style
-npx @stoplight/prism-cli mock contracts/tablet-sync.yaml   # mock server on :4010
+npx @stoplight/spectral-cli lint contracts/*.yaml --ruleset contracts/.spectral.yaml   # style
+npx @stoplight/prism-cli mock contracts/domain-2-tablets-enrolment-sync.yaml   # mock server on :4010
 ```
 
-Database: see `database/README.md`. It holds the 16 V2 tables in plain SQL; nothing connects to it yet.
+Database: see `database/README.md`. API: see `api/README.md`. The web portal does not call the API yet.
 
 Other builds:
 
@@ -117,7 +118,7 @@ freely. To open a page as a user, set `sessionStorage['seastock.session']` to a 
 
 ## Contracts
 
-OpenAPI 3.1, one file per area, written for Jira PIX-58 with the rules and open decisions in
+OpenAPI 3.1, `common.yaml` plus one file per data model v5 domain (`domain-1-…` to `domain-6-…`), with the rules and open decisions in
 `contracts/README.md`. Every operation carries `x-roles`, `x-brd`, `x-ticket` and `x-sprint`, and
 `check.py` enforces this. Unresolved points are marked `x-decision-pending` and listed as SD-n
 rather than guessed.

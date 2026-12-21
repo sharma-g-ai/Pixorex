@@ -1,21 +1,25 @@
 -- Domain 1: customers, vessels and users (4 tables).
+-- Customers and the first users are seeded with a migration from PPG's lists, not imported.
 
 create table customer (
   id            uuid primary key default gen_random_uuid(),
   customer_code text not null unique check (has_text(customer_code)),
   name          text not null check (has_text(name)),
+  -- A label and filter only; it gives no access scope.
+  region        text not null check (region in ('EMEA', 'APAC', 'USCA')),
   status        text not null default 'active' check (status in ('active', 'inactive')),
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
 
+-- vessel.id is the key every other table uses. The IMO number is a separate attribute: required,
+-- never blank, unique, and stored in its one clean form.
 create table vessel (
   id                   uuid primary key default gen_random_uuid(),
   customer_id          uuid not null references customer,
-  imo_number           text not null unique check (is_valid_imo(imo_number)),
+  imo_number           text not null unique,
   name                 text not null check (has_text(name)),
   status               text not null default 'active' check (status in ('active', 'inactive')),
-  receiving_mode       text not null default 'scan' check (receiving_mode in ('scan', 'manual')),
   baseline_captured_at timestamptz,
   baseline_batch_id    uuid,
   last_synced_at       timestamptz,
@@ -24,6 +28,8 @@ create table vessel (
   last_sign_in_at      timestamptz,
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now(),
+  constraint vessel_imo_clean check (imo_number = clean_imo(imo_number)),
+  constraint vessel_imo_not_blank check (imo_number <> ''),
   constraint vessel_baseline_together
     check ((baseline_captured_at is null) = (baseline_batch_id is null))
 );
@@ -39,18 +45,19 @@ end $$;
 create trigger vessel_customer_fixed before update on vessel
   for each row execute function vessel_customer_fixed();
 
+-- People only: PPG Admins and Customer Admins. Sign-in lives in SeaStock's Keycloak, which the API
+-- matches to this row by e-mail (unique, lower case).
 create table app_user (
-  id               uuid primary key default gen_random_uuid(),
-  role             text not null check (role in ('ppg_admin', 'customer_admin')),
-  customer_id      uuid references customer,
-  email            text not null unique check (has_text(email) and email = lower(email)),
-  full_name        text not null check (has_text(full_name)),
-  job_title        text,
-  status           text not null default 'invited' check (status in ('invited', 'active', 'disabled')),
-  external_subject text unique,
-  last_sign_in_at  timestamptz,
-  created_at       timestamptz not null default now(),
-  updated_at       timestamptz not null default now(),
+  id              uuid primary key default gen_random_uuid(),
+  role            text not null check (role in ('ppg_admin', 'customer_admin')),
+  customer_id     uuid references customer,
+  email           text not null unique check (has_text(email) and email = lower(email)),
+  full_name       text not null check (has_text(full_name)),
+  job_title       text,
+  status          text not null default 'invited' check (status in ('invited', 'active', 'disabled')),
+  last_sign_in_at timestamptz,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
   constraint app_user_role_customer
     check ((role = 'ppg_admin') = (customer_id is null))
 );
@@ -63,7 +70,7 @@ create table invite (
   status      text not null default 'pending' check (status in ('pending', 'accepted', 'expired', 'cancelled')),
   expires_at  timestamptz not null,
   accepted_at timestamptz,
-  created_by  uuid not null references app_user,
+  created_by  uuid references app_user,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   constraint invite_expires_later check (expires_at > created_at),

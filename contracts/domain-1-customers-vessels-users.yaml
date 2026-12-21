@@ -1,0 +1,983 @@
+openapi: 3.1.0
+info:
+  title: SeaStock MVP API - Domain 1, customers, vessels and users
+  version: 0.3.0
+  contact:
+    name: SeaStock backend team (Amzur)
+  summary: The signed-in user, users and invites, customers, vessels, the vessel Excel import and the vessel password reset.
+  description: |
+    Data Models v5 Domain 1: customer, vessel, app_user, invite. BRD v1.3 FR-21, FR-22, FR-23.
+
+    Reporting rolls up vessel, customer and PPG only. Region is a required column on customer
+    (EMEA, APAC, USCA), used as a label and filter; it gives no access scope. All PPG Admins are
+    global; a Customer Admin sees their own customer's fleet.
+
+    app_user holds people only: PPG Admins and Customer Admins. The vessel is the tablet's user;
+    crew have no accounts. Passwords live in SeaStock's Keycloak, never here.
+
+    Customers and the first users are seeded with a database migration (9 Nov), so there is no
+    customer or user import. Vessels are the only bulk import, PPG Admin only. A Customer Admin adds
+    and edits their own vessels one by one.
+
+    vessel.id is the key every other table uses. The IMO number is a separate, required, unique
+    attribute stored in one clean form; a vessel is never identified by its name. A vessel's
+    customer cannot change in the MVP.
+servers:
+- url: /api/v1
+security:
+- portalBearer: []
+tags:
+- name: Me
+- name: Users
+- name: Invites
+- name: Customers
+- name: Vessels
+paths:
+  /me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      summary: The signed-in user, their role, customer and permissions
+      description: Every portal screen. The portal builds its menu from permissions; the API still checks each call.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22, FR-23]
+      x-ticket: PIX-59
+      x-sprint: To confirm
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+              examples:
+                customerAdmin:
+                  value:
+                    id: 3f1c9a52-7d2e-4b8a-9c11-0a6e5b2f4d10
+                    full_name: Ingrid Solberg
+                    email: ingrid.solberg@nordhavn.example
+                    role: customer_admin
+                    customer: {id: 8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d, customer_code: C-1001, name: Alpha Shipping}
+                    permissions: [view-stock, export, view-review, adjust-stock, manage-vessels, manage-tablets, reset-vessel-password, manage-users, view-audit]
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: Users the caller manages
+      description: Screen - Users.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22]
+      x-ticket: PIX-88
+      x-sprint: To confirm
+      parameters:
+      - name: role
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/Role
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/UserStatus'
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/Search
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+    post:
+      tags: [Users]
+      operationId: inviteUser
+      summary: Create a user and e-mail an invite
+      description: |
+        Status starts as invited. email is stored in lower case and must be unique. A customer_admin
+        needs customer_id; a ppg_admin must not have one. A customer_admin caller may only invite
+        Customer Admins for their own customer: kept for now, PPG control to be discussed later
+        (Geet, 5 Nov). Only token_hash of the invite is stored; the e-mail links to the portal's
+        set-password screen (acceptInvite). The invite lasts 7 days (5 Nov screens). Writes an audit
+        row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22]
+      x-ticket: PIX-88
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, full_name, role]
+              additionalProperties: false
+              properties:
+                email:
+                  type: string
+                  format: email
+                full_name:
+                  type: string
+                  minLength: 1
+                job_title:
+                  type: [string, 'null']
+                role:
+                  $ref: ./common.yaml#/components/schemas/Role
+                customer_id:
+                  description: Required for customer_admin; not allowed for ppg_admin.
+                  oneOf:
+                  - $ref: ./common.yaml#/components/schemas/Uuid
+                  - type: 'null'
+            examples:
+              customerAdmin:
+                value:
+                  email: nur.aisyah@straits.example
+                  full_name: Nur Aisyah
+                  job_title: Procurement
+                  role: customer_admin
+                  customer_id: 8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d
+      responses:
+        '201':
+          description: Created, invite sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'E-mail already used, or same Idempotency-Key with a different body. Problem types: /problems/email-in-use, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /users/{userId}:
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      summary: Edit a user
+      description: |
+        Only the fields sent change. E-mail cannot change. Status moves between active and disabled;
+        an invited user stays invited until they accept. A caller cannot change their own role or
+        status, and only a ppg_admin changes a role or customer. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22]
+      x-ticket: PIX-88
+      x-sprint: To confirm
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                full_name:
+                  type: string
+                  minLength: 1
+                job_title:
+                  type: [string, 'null']
+                role:
+                  $ref: ./common.yaml#/components/schemas/Role
+                customer_id:
+                  oneOf:
+                  - $ref: ./common.yaml#/components/schemas/Uuid
+                  - type: 'null'
+                status:
+                  type: string
+                  enum: [active, disabled]
+            examples:
+              disable:
+                value:
+                  status: disabled
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Not allowed in this state. Problem types: /problems/invite-not-accepted.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /users/{userId}/invite:
+    post:
+      tags: [Users]
+      operationId: resendInvite
+      summary: Send a new invite
+      description: Only for an invited user. Replaces any pending invite, because one pending invite per user is allowed. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22]
+      x-ticket: PIX-88
+      x-sprint: To confirm
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      responses:
+        '201':
+          description: Sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'The user has already accepted. Problem types: /problems/invite-already-accepted.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+    delete:
+      tags: [Users]
+      operationId: cancelInvite
+      summary: Cancel the pending invite
+      description: Writes an audit row. A cancelled invite stays on record.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-22]
+      x-ticket: PIX-88
+      x-sprint: To confirm
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: Cancelled
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'No pending invite. Problem types: /problems/no-pending-invite.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /invites/preview:
+    post:
+      tags: [Invites]
+      operationId: previewInvite
+      summary: Show who an invite link is for, before the password is set
+      description: |
+        The portal's own set-password screen (decision of 5 Nov: custom screens, not Keycloak's). The
+        token comes from the invite e-mail link; it is sent in the body so it never sits in a URL
+        log. Changes nothing.
+      x-roles: [public]
+      x-brd: [FR-22]
+      x-ticket: none
+      x-sprint: To confirm
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteToken'
+      responses:
+        '200':
+          description: The invite is pending and not expired.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, full_name, role, customer, expires_at]
+                properties:
+                  email:
+                    type: string
+                    format: email
+                  full_name:
+                    type: string
+                  role:
+                    $ref: ./common.yaml#/components/schemas/Role
+                  customer:
+                    description: Null for a ppg_admin.
+                    oneOf:
+                    - $ref: ./common.yaml#/components/schemas/CustomerRef
+                    - type: 'null'
+                  expires_at:
+                    $ref: ./common.yaml#/components/schemas/Timestamp
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '404':
+          description: 'No invite has this token. Problem types: /problems/invite-unknown.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '409':
+          description: 'Problem types: /problems/invite-expired, /problems/invite-cancelled, /problems/invite-already-accepted.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /invites/accept:
+    post:
+      tags: [Invites]
+      operationId: acceptInvite
+      summary: Accept an invite and set the password
+      description: |
+        Sets the password in SeaStock's Keycloak (never stored or logged here), sets
+        invite.status accepted and accepted_at, sets app_user.status active, and writes an audit
+        row (invite_accepted). The user then signs in as usual. The password needs at least 8
+        characters (5 Nov screens; the Keycloak password policy is set to match).
+      x-roles: [public]
+      x-brd: [FR-22]
+      x-ticket: none
+      x-sprint: To confirm
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/InviteToken'
+              - type: object
+                required: [password]
+                properties:
+                  password:
+                    type: string
+                    format: password
+                    minLength: 8
+      responses:
+        '204':
+          description: Accepted
+        '400':
+          description: 'Invalid input, or the password fails the Keycloak policy. Problem types: /problems/validation, /problems/password-policy.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '404':
+          description: 'No invite has this token. Problem types: /problems/invite-unknown.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '409':
+          description: 'Problem types: /problems/invite-expired, /problems/invite-cancelled, /problems/invite-already-accepted.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /customers:
+    get:
+      tags: [Customers]
+      operationId: listCustomers
+      summary: Customers in the caller's scope
+      description: Screens - Customers & vessels (filter by status and region); the customer filters elsewhere. A customer_admin gets only their own.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-86
+      x-sprint: To confirm
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/ActiveStatus
+      - name: region
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/Region
+      - $ref: ./common.yaml#/components/parameters/Search
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Customer'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+    post:
+      tags: [Customers]
+      operationId: createCustomer
+      summary: Add a customer
+      description: customer_code (the customer ID in PPG systems) must be unique and not blank; name not blank; region required. Writes an audit row.
+      x-roles: [ppg_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-86
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_code, name, region]
+              additionalProperties: false
+              properties:
+                customer_code:
+                  type: string
+                  minLength: 1
+                name:
+                  type: string
+                  minLength: 1
+                region:
+                  $ref: ./common.yaml#/components/schemas/Region
+            examples:
+              alpha:
+                value:
+                  customer_code: C-1001
+                  name: Alpha Shipping
+                  region: EMEA
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'Customer ID already used. Problem types: /problems/customer-code-in-use, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /customers/{customerId}:
+    patch:
+      tags: [Customers]
+      operationId: updateCustomer
+      summary: Edit a customer
+      description: Only the fields sent change. A customer with history is made inactive, not deleted. Writes an audit row.
+      x-roles: [ppg_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-86
+      x-sprint: To confirm
+      parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                customer_code:
+                  type: string
+                  minLength: 1
+                name:
+                  type: string
+                  minLength: 1
+                region:
+                  $ref: ./common.yaml#/components/schemas/Region
+                status:
+                  $ref: ./common.yaml#/components/schemas/ActiveStatus
+            examples:
+              inactive:
+                value:
+                  status: inactive
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Customer ID already used. Problem types: /problems/customer-code-in-use.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /vessels:
+    get:
+      tags: [Vessels]
+      operationId: listVessels
+      summary: Vessels in the caller's scope
+      description: Screens - Customers & vessels > Vessels (each with its last sync); the vessel filters elsewhere.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-20, FR-21]
+      x-ticket: PIX-87
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/ActiveStatus
+      - name: synced_before
+        in: query
+        required: false
+        description: Only vessels whose last succeeded sync is before this time, or that have never synced. The Overview's "Late or no sync" card passes now minus 3 days (vessels usually sync every 1 to 3 days, BRD A-07).
+        schema:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+      - name: q
+        in: query
+        required: false
+        description: Search vessel name or IMO number.
+        schema:
+          type: string
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Vessel'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+    post:
+      tags: [Vessels]
+      operationId: createVessel
+      summary: Add a vessel
+      description: |
+        The IMO number is required, never blank and unique; it is stored in its clean form, so
+        "IMO 9074729" and "9074729" are the same vessel. No check-digit rule. A customer_admin may
+        add vessels only to their own customer (else 403). Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-87
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [imo_number, name, customer_id]
+              additionalProperties: false
+              properties:
+                imo_number:
+                  $ref: ./common.yaml#/components/schemas/ImoInput
+                name:
+                  type: string
+                  minLength: 1
+                customer_id:
+                  $ref: ./common.yaml#/components/schemas/Uuid
+            examples:
+              alphaOne:
+                value:
+                  imo_number: IMO 9074729
+                  name: MV Alpha One
+                  customer_id: 8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d
+      responses:
+        '201':
+          description: Created (imo_number in its clean form, e.g. 9074729)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vessel'
+        '400':
+          description: 'Invalid input, or an IMO that is blank after cleaning. Problem types: /problems/validation, /problems/imo-required.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '409':
+          description: 'IMO already used. Problem types: /problems/imo-in-use, /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /vessels/import:
+    post:
+      tags: [Vessels]
+      operationId: importVessels
+      summary: Load vessels from an Excel file (all-or-nothing)
+      description: |
+        import_vessels(), PPG Admin only (one customer can have around 50 vessels). All-or-nothing
+        and safe to re-run, keyed on the normalised IMO number. A blank IMO, an IMO repeated in the
+        file, or an IMO that belongs to another customer refuses the whole file and names the row.
+        Template (no PPG vessel file exists, so SeaStock sets it), one row per vessel:
+        customer_code (an existing customer), imo_number, name. A row whose IMO is already a vessel
+        of that customer leaves it unchanged, so a re-run adds only new vessels; edits go through
+        updateVessel. An unknown customer_code refuses the file. Writes an audit row.
+      x-roles: [ppg_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-87
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/DryRun
+      requestBody:
+        $ref: ./common.yaml#/components/requestBodies/ImportFile
+      responses:
+        '200':
+          description: Loaded, or with dry_run the preview
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/ImportResult
+              examples:
+                preview:
+                  value: {dry_run: true, added: 2, updated: 0, skipped: []}
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '422':
+          $ref: ./common.yaml#/components/responses/ImportRefused
+  /vessels/{vesselId}:
+    get:
+      tags: [Vessels]
+      operationId: getVessel
+      summary: One vessel
+      description: Screen - Sea Stock with one vessel picked; the vessel Edit dialog.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-20, FR-21]
+      x-ticket: PIX-87
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vessel'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+    patch:
+      tags: [Vessels]
+      operationId: updateVessel
+      summary: Edit a vessel
+      description: |
+        Name and status (active or inactive, inside the Edit dialog). An inactive vessel is not on
+        the active vessel list, cannot enrol a tablet and is not matched to delivery notes. The
+        customer cannot change in the MVP. A customer_admin edits only their own vessels.
+        imo_number: a ppg_admin may correct it (a customer_admin sending it gets 403); it stays
+        required, unique and in the clean form. Writes an audit row.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-87
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                imo_number:
+                  $ref: ./common.yaml#/components/schemas/ImoInput
+                status:
+                  $ref: ./common.yaml#/components/schemas/ActiveStatus
+            examples:
+              inactive:
+                value:
+                  status: inactive
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vessel'
+        '400':
+          description: 'Invalid input, or an IMO that is blank after cleaning. Problem types: /problems/validation, /problems/imo-required.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'IMO already used by another vessel. Problem types: /problems/imo-in-use.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /vessels/{vesselId}/password-reset:
+    post:
+      tags: [Vessels]
+      operationId: recordVesselPasswordReset
+      summary: Reset the vessel's sign-in password, e.g. at crew change
+      description: |
+        record_vessel_password_reset(): sets vessel.password_changed_at and writes an audit row. The
+        new password goes to SeaStock's Keycloak (the vessel's sign-in account, vessel.auth_subject)
+        and is never stored or logged here. The vessel password stays (comparison doc, row 13). It
+        needs at least 12 characters (5 Nov screens). The admin who resets it gives it to the crew.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-21]
+      x-ticket: PIX-57
+      x-sprint: To confirm
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              additionalProperties: false
+              properties:
+                new_password:
+                  type: string
+                  format: password
+                  minLength: 12
+      responses:
+        '204':
+          description: Reset
+        '400':
+          description: 'Invalid input, or the password fails the Keycloak policy. Problem types: /problems/validation, /problems/password-policy.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+components:
+  securitySchemes:
+    portalBearer:
+      $ref: ./common.yaml#/components/securitySchemes/portalBearer
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        $ref: ./common.yaml#/components/schemas/Uuid
+  schemas:
+    UserStatus:
+      type: string
+      enum: [invited, active, disabled]
+    InviteToken:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: From the invite e-mail link. Only its hash is stored (invite.token_hash).
+    Me:
+      type: object
+      required: [id, full_name, email, role, customer, permissions]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: ./common.yaml#/components/schemas/Role
+        customer:
+          description: Null for a ppg_admin.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/CustomerRef
+          - type: 'null'
+        permissions:
+          type: array
+          description: What this role may do. The same list the portal's Roles & permissions tab shows.
+          items:
+            type: string
+    Invite:
+      type: object
+      required: [status, sent_at, expires_at, accepted_at, created_by]
+      properties:
+        status:
+          type: string
+          enum: [pending, accepted, expired, cancelled]
+        sent_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        expires_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        accepted_at:
+          description: Set exactly when accepted.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        created_by:
+          description: The admin who sent it (invite.created_by, nullable in v5).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/UserRef
+          - type: 'null'
+    User:
+      type: object
+      required: [id, email, full_name, job_title, role, customer, status, last_sign_in_at, invite]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        email:
+          type: string
+          format: email
+        full_name:
+          type: string
+        job_title:
+          type: [string, 'null']
+        role:
+          $ref: ./common.yaml#/components/schemas/Role
+        customer:
+          description: Null for a ppg_admin.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/CustomerRef
+          - type: 'null'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        last_sign_in_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        invite:
+          description: The latest invite.
+          oneOf:
+          - $ref: '#/components/schemas/Invite'
+          - type: 'null'
+    Customer:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/CustomerRef
+      - type: object
+        required: [region, status, vessels, customer_admins, created_at]
+        properties:
+          region:
+            $ref: ./common.yaml#/components/schemas/Region
+          status:
+            $ref: ./common.yaml#/components/schemas/ActiveStatus
+          vessels:
+            type: integer
+            description: Number of vessels.
+          customer_admins:
+            type: integer
+            description: Number of Customer Admins.
+          created_at:
+            $ref: ./common.yaml#/components/schemas/Timestamp
+    Vessel:
+      allOf:
+      - $ref: ./common.yaml#/components/schemas/VesselRef
+      - type: object
+        required: [status, baseline_captured_at, last_synced_at, password_changed_at, last_sign_in_at, active_device, open_enrolment_code]
+        properties:
+          status:
+            $ref: ./common.yaml#/components/schemas/ActiveStatus
+          baseline_captured_at:
+            description: Set when the first baseline posts.
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          last_synced_at:
+            description: Set only by a succeeded sync session.
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          password_changed_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          last_sign_in_at:
+            oneOf:
+            - $ref: ./common.yaml#/components/schemas/Timestamp
+            - type: 'null'
+          active_device:
+            description: The vessel's active tablet, or null when it has none.
+            oneOf:
+            - $ref: ./domain-2-tablets-enrolment-sync.yaml#/components/schemas/ActiveDevice
+            - type: 'null'
+          open_enrolment_code:
+            description: The issued, unexpired code, without the code itself (only its hash is stored).
+            oneOf:
+            - $ref: ./domain-2-tablets-enrolment-sync.yaml#/components/schemas/EnrolmentCode
+            - type: 'null'

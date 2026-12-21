@@ -23,15 +23,15 @@ begin
   raise exception '%', coalesce(TG_ARGV[0], 'insert_only') using errcode = 'P0001';
 end $$;
 
--- Same rule as isValidImo in web/src/data/queries.ts: 7 digits, weights 7 to 2, last digit is the check.
-create function is_valid_imo(imo text) returns boolean language sql immutable as $$
-  select case when imo ~ '^[0-9]{7}$' then
-    (select sum(substr(imo, i, 1)::int * (8 - i)) % 10 from generate_series(1, 6) as i)
-      = substr(imo, 7, 1)::int
-  else false end
-$$;
-
 -- Not blank after trimming.
 create function has_text(value text) returns boolean language sql immutable as $$
   select btrim(value) <> ''
+$$;
+
+-- The one clean form of an IMO number (Data Models v5): upper case, with spaces, punctuation and an
+-- "IMO" prefix removed, so "IMO 9074729" and "9074729" are the same vessel. No check-digit rule,
+-- because IMO formatting is inconsistent. The vessel check, the delivery note intake and the API
+-- all use this function, so the rule lives in one place.
+create function clean_imo(value text) returns text language sql immutable as $$
+  select regexp_replace(upper(value), '^IMO|[^A-Z0-9]', '', 'g')
 $$;

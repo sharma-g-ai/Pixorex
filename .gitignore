@@ -43,3 +43,6 @@ docs/help/img-marked/
 docs/help/tmp-html/
 docs/role-demos/dist-*/
 docs/role-demos/*.html
+
+# Python environments
+.venv/

@@ -1,14 +1,19 @@
 openapi: 3.1.0
 info:
-  title: SeaStock MVP API - Audit log
-  version: 0.2.0
+  title: SeaStock MVP API - Domain 6, audit
+  version: 0.3.0
   contact:
     name: SeaStock backend team (Amzur)
   summary: Reading who did what, when, from which account or tablet.
   description: |
-    BRD v1.3 FR-12. Data model: Domain 6 audit_log, insert-only. Rows are written by the other
-    endpoints and by sync; there is no endpoint that writes or changes one. A tablet row names the
-    tablet and vessel, never a person.
+    Data Models v5 Domain 6: audit_log (insert-only, partitioned by month). BRD v1.3 FR-12.
+
+    The audit log records admin actions, tablet events and server actions (for example the
+    delivery note intake) with the actor and the time. Rows are written by the other endpoints, by
+    sync and by the server; no endpoint writes or changes one. A tablet row names the tablet and
+    vessel, never a person. Each entry names the vessel and customer it is about (customer-level
+    entries have a customer and no vessel), so a Customer Admin sees only their own vessels'
+    entries.
 servers:
 - url: /api/v1
 security:
@@ -22,15 +27,13 @@ paths:
       operationId: listAuditLog
       summary: Audit entries in the caller's scope
       description: |
-        Screen - Activity > Audit log. Newest first. Accept: text/csv returns the same rows as CSV,
-        unpaged. A customer_admin sees only entries about their own customer (to confirm).
+        Screens - Activity and the audit log tab. Newest first (occurred_at; from and to filter on
+        it). A customer_admin sees only entries about their own vessels (comparison doc row 19;
+        v5). Accept: text/csv returns the same rows as CSV, unpaged.
       x-roles: [ppg_admin, customer_admin]
       x-brd: [FR-12]
       x-ticket: PIX-90
       x-sprint: To confirm
-      x-decision-pending: 'SD-17: what a Customer Admin may see of the audit log.'
-      security:
-      - portalBearer: []
       parameters:
       - $ref: ./common.yaml#/components/parameters/CustomerFilter
       - $ref: ./common.yaml#/components/parameters/VesselFilter
@@ -41,6 +44,11 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/AuditCategory'
+      - name: actor_type
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/ActorType'
       - $ref: ./common.yaml#/components/parameters/Cursor
       - $ref: ./common.yaml#/components/parameters/Limit
       responses:
@@ -63,16 +71,18 @@ paths:
                   value:
                     items:
                     - id: 9b2f4d1e-7a6c-4e3b-8f1a-2c5d6e7f8a90
-                      occurred_at: '2026-10-20T11:00:00Z'
-                      actor_type: user
-                      actor: {id: 3f1c9a52-7d2e-4b8a-9c11-0a6e5b2f4d10, full_name: Ingrid Solberg, role: customer_admin}
+                      occurred_at: '2026-11-10T11:00:00Z'
+                      actor_type: system
+                      actor: null
                       device: null
                       vessel: null
-                      category: inventory
-                      action: stock_adjusted
-                      entity_type: inventory_transaction
-                      entity_id: 2e9a3c54-5e77-4b60-8f2d-8b4c0d3e1a23
-                      summary: 'Ingrid Solberg adjusted Nordhavn Borealis: +1 can of 184103.'
+                      customer: null
+                      category: delivery_notes
+                      action: dn_not_on_vessel_list
+                      entity_type: delivery_note
+                      entity_id: 8d2e0a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b
+                      summary: Delivery note 5324658836 arrived with IMO 9512345, which is not on the active vessel list.
+                      details: {imo_on_note: '9512345'}
                     page:
                       next_cursor: null
             text/csv:
@@ -88,23 +98,24 @@ components:
   securitySchemes:
     portalBearer:
       $ref: ./common.yaml#/components/securitySchemes/portalBearer
-    tabletBearer:
-      $ref: ./common.yaml#/components/securitySchemes/tabletBearer
   schemas:
     AuditCategory:
       type: string
       enum: [users, customers_vessels, devices, articles, delivery_notes, inventory, sync]
+    ActorType:
+      type: string
+      description: user (a person, actor_user_id), device (a tablet and its vessel, no person), system (no actor; e.g. the server's delivery note intake).
+      enum: [user, device, system]
     AuditEntry:
       type: object
-      required: [id, occurred_at, actor_type, actor, device, vessel, category, action, entity_type, entity_id, summary]
+      required: [id, occurred_at, actor_type, actor, device, vessel, customer, category, action, entity_type, entity_id, summary, details]
       properties:
         id:
           $ref: ./common.yaml#/components/schemas/Uuid
         occurred_at:
           $ref: ./common.yaml#/components/schemas/Timestamp
         actor_type:
-          type: string
-          enum: [user, device, system]
+          $ref: '#/components/schemas/ActorType'
         actor:
           description: The person, for actor_type user.
           oneOf:
@@ -116,15 +127,21 @@ components:
           - $ref: ./common.yaml#/components/schemas/DeviceRef
           - type: 'null'
         vessel:
+          description: The vessel the entry is about.
           oneOf:
           - $ref: ./common.yaml#/components/schemas/VesselRef
+          - type: 'null'
+        customer:
+          description: The customer the entry is about (customer-level entries have a customer and no vessel).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/CustomerRef
           - type: 'null'
         category:
           $ref: '#/components/schemas/AuditCategory'
         action:
           type: string
           description: Machine code.
-          examples: [device_enrolled]
+          examples: [device_enrolled, article_retired, dn_received, dn_assigned, dn_not_on_vessel_list, dn_checked_in]
         entity_type:
           type: [string, 'null']
         entity_id:
@@ -132,3 +149,6 @@ components:
         summary:
           type: string
           description: One readable sentence, frozen at insert.
+        details:
+          type: [object, 'null']
+          description: JSON.

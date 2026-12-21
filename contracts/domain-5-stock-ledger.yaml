@@ -1,0 +1,893 @@
+openapi: 3.1.0
+info:
+  title: SeaStock MVP API - Domain 5, stock ledger
+  version: 0.3.0
+  contact:
+    name: SeaStock backend team (Amzur)
+  summary: Sea Stock and consumption roll-ups, one vessel's stock, transaction history, portal adjustments, unrecognised scans, the tablet's own stock and transactions, and the item and adjustment sync events.
+  description: |
+    Data Models v5 Domain 5: inventory_transaction, vessel_stock, unrecognised_scan.
+    BRD v1.3 FR-07 (consumption), FR-08 (baseline), FR-09 (stock on the tablet), FR-12 (audit
+    trail), FR-13 (stock adjustment), FR-20 (stock and consumption by product, shade and component
+    type, in liters and cans, with the last sync), FR-24 (roll-up at vessel, customer and PPG level,
+    filtering, CSV), section 13 (negative stock surfaced; unrecognised articles held, not rejected).
+
+    Every receipt, consumption, baseline and adjustment is one insert-only transaction; a mistake is
+    corrected by a new adjustment, never by an edit. unit_volume_liters is copied from the article
+    at posting and volume_liters = quantity_cans x unit_volume_liters, so later master-list edits
+    never rewrite history. A misc item has no unit volume: its rows and stock carry cans, and liters
+    are null, never 0, so paint totals in liters are not understated. Running stock per vessel and
+    article (vessel_stock) is kept by the ledger in the same transaction. Negative stock is allowed
+    and surfaced for review, never blocked. Article numbers not in the master list are held as
+    unrecognised scans, not counted in stock until a PPG Admin matches them.
+
+    Tablet rows name the tablet, never a person; portal rows name the admin who recorded them.
+    Reporting rolls up vessel, customer and PPG only.
+servers:
+- url: /api/v1
+tags:
+- name: Stock
+- name: Transactions
+- name: Consumption
+- name: Review
+- name: Tablet
+paths:
+  /stock:
+    get:
+      tags: [Stock]
+      operationId: getStockRollup
+      summary: Sea Stock rolled up (portal)
+      description: |
+        Screens: Overview (totals, negative stock), Sea Stock (by product, by vessel, by customer;
+        Export summary and Export detail).
+        group_by:
+        - article: one row per article across the vessels in scope (by product)
+        - vessel: one row per vessel (by vessel)
+        - customer: one row per customer (by customer; ppg_admin only, 403 for customer_admin)
+        - vessel_article: one row per vessel and article (Export detail)
+        A customer_admin always gets their own customer only. Liters totals add up only rows with
+        liters (misc items have none). Accept: text/csv returns the same rows as CSV, unpaged.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-20, FR-24]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: group_by
+        in: query
+        required: true
+        schema:
+          type: string
+          enum: [article, vessel, customer, vessel_article]
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/ComponentTypeFilter
+      - name: q
+        in: query
+        required: false
+        description: Search article number, product name or shade.
+        schema:
+          type: string
+      - name: negative_only
+        in: query
+        required: false
+        description: Only rows with fewer than 0 cans (negative-stock review). Use with group_by=vessel_article.
+        schema:
+          type: boolean
+          default: false
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: Rows and totals for everything matching (totals ignore paging).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockRollup'
+              examples:
+                byArticle:
+                  value:
+                    group_by: article
+                    totals: {vessels: 12, cans: 260, liters: 3550}
+                    rows:
+                    - article: {id: 5b1c3d2e-4f6a-4b8c-9d0e-1f2a3b4c5d6e, article_number: '179061', product_name: SIGMACOVER 350, item_class: paint, shade: Grey 5177, component_type: base, unit_volume_liters: 20, status: active}
+                      vessels: 5
+                      cans: 35
+                      liters: 700
+                    page: {next_cursor: null}
+            text/csv:
+              schema:
+                type: string
+              example: "article_number,product_name,shade,component_type,unit_volume_liters,vessels,cans,liters\n179061,SIGMACOVER 350,Grey 5177,base,20,5,35,700\n"
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /vessels/{vesselId}/stock:
+    get:
+      tags: [Stock]
+      operationId: getVesselStock
+      summary: One vessel's details and stock (portal)
+      description: |
+        Screen: Sea Stock with one vessel picked (vessel details card and its stock by product).
+        Includes the active tablet, baseline date and last succeeded sync.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-09, FR-20]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      - $ref: ./common.yaml#/components/parameters/ComponentTypeFilter
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VesselStock'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /transactions:
+    get:
+      tags: [Transactions]
+      operationId: listTransactions
+      summary: Stock movement history (portal)
+      description: |
+        Screens: Activity > Transactions. Newest first (recorded_at; from and to filter on it).
+        Accept: text/csv returns the same rows as CSV, unpaged.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-12, FR-13, FR-20, FR-24]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/From
+      - $ref: ./common.yaml#/components/parameters/To
+      - name: txn_type
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/TxnType
+      - name: source
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/TxnSource
+      - name: origin
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/Origin
+      - name: article_id
+        in: query
+        required: false
+        description: Only this article (e.g. receipts of one article across notes).
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transaction'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /transactions/{transactionId}:
+    get:
+      tags: [Transactions]
+      operationId: getTransaction
+      summary: One stock movement (portal)
+      description: Screen - Activity. One row of the ledger, with who recorded it, the tablet and the source.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-12]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /vessels/{vesselId}/adjustments:
+    post:
+      tags: [Transactions]
+      operationId: createPortalAdjustment
+      summary: Correct a vessel's stock from the portal
+      description: |
+        Posts one adjustment (origin portal, source manual_adjustment, recorded_by the caller) and
+        writes an audit row. Either sign; reason required. Negative results are allowed and shown for
+        review. A customer_admin adjusts only their own vessels.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-13]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/VesselId
+      - $ref: ./common.yaml#/components/parameters/IdempotencyKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [article_id, quantity_cans, reason]
+              additionalProperties: false
+              properties:
+                article_id:
+                  $ref: ./common.yaml#/components/schemas/Uuid
+                quantity_cans:
+                  type: integer
+                  not:
+                    const: 0
+                  description: Positive adds cans, negative removes them.
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                recorded_at:
+                  description: When the movement happened; defaults to now. Not in the future.
+                  $ref: ./common.yaml#/components/schemas/Timestamp
+            examples:
+              damaged:
+                value:
+                  article_id: 5b1c3d2e-4f6a-4b8c-9d0e-1f2a3b4c5d6e
+                  quantity_cans: -1
+                  reason: Can found damaged during a locker check; disposed of.
+      responses:
+        '201':
+          description: Posted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          description: 'Missing reason, zero quantity, or a future recorded_at. Problem types: /problems/validation, /problems/reason-required.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          description: Vessel or article not found, or vessel not in scope.
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '409':
+          description: 'Same Idempotency-Key with a different body. Problem types: /problems/idempotency-conflict.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /consumption:
+    get:
+      tags: [Consumption]
+      operationId: getConsumptionRollup
+      summary: Consumption in a period, rolled up (portal)
+      description: |
+        Screen: Consumption (by product, by vessel, by customer; component and search filters; Export
+        summary). Sums consumption transactions in the period (recorded_at) as positive cans and
+        liters. group_by=customer is ppg_admin only. Each vessel row carries its last sync and each
+        customer row the oldest of its vessels' (FR-20); oldest_synced_at covers the vessels behind
+        the figures, for the by-product view. For Export detail use GET /transactions with
+        txn_type=consumption and Accept: text/csv.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-07, FR-20, FR-24]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: group_by
+        in: query
+        required: true
+        schema:
+          type: string
+          enum: [article, vessel, customer]
+      - name: from
+        in: query
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Date
+      - name: to
+        in: query
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Date
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/ComponentTypeFilter
+      - $ref: ./common.yaml#/components/parameters/Search
+      responses:
+        '200':
+          description: Rows ordered by liters, largest first (rows without liters last), with totals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumptionRollup'
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /unrecognised-scans:
+    get:
+      tags: [Review]
+      operationId: listUnrecognisedScans
+      summary: Scanned or counted items whose article number is not in the master list (portal)
+      description: Screen - Overview > Unrecognised scans (the review queue). Receipt, consumption and baseline scans all land here. Not counted in stock until matched. A customer_admin sees their own vessels' scans but cannot match them (5 Nov screens - view-review for both roles, match-scans for PPG Admins only).
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-02]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [open, matched]
+          default: open
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UnrecognisedScan'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /unrecognised-scans/{scanId}/match:
+    post:
+      tags: [Review]
+      operationId: matchUnrecognisedScan
+      summary: Match a held scan to an article and post it
+      description: |
+        match_unrecognised_scan(), active PPG Admin only: posts the held item as one transaction
+        onto an article in the master list (origin portal, source review_match, recorded_by the
+        caller, dated at the original scan; txn_type from scan_kind), marks the scan matched and
+        writes an audit row. A matched scan is final. Product and shade are not used to suggest an
+        article (fallback deferred, FR-02).
+      x-roles: [ppg_admin]
+      x-brd: [FR-02]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: scanId
+        in: path
+        required: true
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [article_id]
+              additionalProperties: false
+              properties:
+                article_id:
+                  $ref: ./common.yaml#/components/schemas/Uuid
+      responses:
+        '200':
+          description: Matched; the posted transaction is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+        '409':
+          description: 'Already matched. Problem types: /problems/already-matched.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /tablet/stock:
+    get:
+      tags: [Tablet]
+      operationId: getTabletStock
+      summary: The tablet's own vessel stock
+      description: |
+        Screen: tablet inventory (FR-09). The server's view as of the last succeeded sync; the
+        tablet adds its own not-yet-uploaded events on top and keeps the result for offline use.
+      x-roles: [tablet]
+      x-brd: [FR-09]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - tabletSignature: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VesselStock'
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+  /tablet/transactions:
+    get:
+      tags: [Tablet]
+      operationId: listTabletTransactions
+      summary: The tablet's own vessel transactions
+      description: Screen - tablet transactions. Only the tablet's vessel. Newest first (recorded_at).
+      x-roles: [tablet]
+      x-brd: [FR-09, FR-12]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - tabletSignature: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/From
+      - $ref: ./common.yaml#/components/parameters/To
+      - name: txn_type
+        in: query
+        required: false
+        schema:
+          $ref: ./common.yaml#/components/schemas/TxnType
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transaction'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+components:
+  securitySchemes:
+    portalBearer:
+      $ref: ./common.yaml#/components/securitySchemes/portalBearer
+    tabletSignature:
+      $ref: ./common.yaml#/components/securitySchemes/tabletSignature
+  schemas:
+    Liters:
+      type: [number, 'null']
+      description: Null for misc items (no unit volume), never 0.
+    StockTotals:
+      type: object
+      required: [vessels, cans, liters]
+      properties:
+        vessels:
+          type: integer
+        cans:
+          type: integer
+          description: All rows, misc items included.
+        liters:
+          type: number
+          description: Sum of the rows that have liters.
+    StockRollup:
+      type: object
+      required: [group_by, totals, rows, page]
+      properties:
+        group_by:
+          type: string
+          enum: [article, vessel, customer, vessel_article]
+        totals:
+          $ref: '#/components/schemas/StockTotals'
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockRollupRow'
+        page:
+          $ref: ./common.yaml#/components/schemas/PageInfo
+    StockRollupRow:
+      type: object
+      description: 'Fields present depend on group_by: article rows carry article; vessel rows carry vessel; customer rows carry customer; vessel_article rows carry both vessel and article.'
+      required: [cans, liters]
+      properties:
+        article:
+          $ref: ./common.yaml#/components/schemas/ArticleRef
+        vessel:
+          $ref: ./common.yaml#/components/schemas/VesselRef
+        customer:
+          $ref: ./common.yaml#/components/schemas/CustomerRef
+        vessels:
+          type: integer
+          description: Vessels counted in this row (article and customer rows).
+        products:
+          type: integer
+          description: Distinct articles with non-zero stock (vessel and customer rows).
+        cans:
+          type: integer
+          description: May be negative (needs review).
+        liters:
+          $ref: '#/components/schemas/Liters'
+        last_synced_at:
+          description: Vessel and vessel_article rows - the vessel's last succeeded sync; customer rows - the oldest of its vessels'.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        last_txn_at:
+          description: vessel_article rows - last ledger change.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+    VesselStock:
+      type: object
+      required: [vessel, baseline_captured_at, last_synced_at, active_device, lines, totals]
+      properties:
+        vessel:
+          $ref: ./common.yaml#/components/schemas/VesselRef
+        baseline_captured_at:
+          description: Null until the first baseline posts.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        last_synced_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        active_device:
+          description: The vessel's active tablet, or null when it has none.
+          oneOf:
+          - $ref: ./domain-2-tablets-enrolment-sync.yaml#/components/schemas/ActiveDevice
+          - type: 'null'
+        lines:
+          type: array
+          description: Articles with non-zero stock, ordered by product, component type, shade.
+          items:
+            type: object
+            required: [article, cans, liters, last_txn_at]
+            properties:
+              article:
+                $ref: ./common.yaml#/components/schemas/ArticleRef
+              cans:
+                type: integer
+                description: May be negative (needs review).
+              liters:
+                $ref: '#/components/schemas/Liters'
+              last_txn_at:
+                $ref: ./common.yaml#/components/schemas/Timestamp
+        totals:
+          type: object
+          required: [cans, liters]
+          properties:
+            cans:
+              type: integer
+            liters:
+              type: number
+              description: Sum of the lines that have liters.
+    CheckinLineRef:
+      type: object
+      description: The delivery note check-in line a receipt was posted from.
+      required: [delivery_note_id, dn_number, line_no]
+      properties:
+        delivery_note_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        dn_number:
+          type: string
+        line_no:
+          type: integer
+    Transaction:
+      type: object
+      description: One inventory_transaction. Insert-only.
+      required: [id, txn_type, source, origin, vessel, article, quantity_cans, unit_volume_liters, volume_liters, recorded_at, created_at, device, recorded_by, checkin_line, reason, batch_number, client_batch_id, unrecognised_scan_id]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        txn_type:
+          $ref: ./common.yaml#/components/schemas/TxnType
+        source:
+          $ref: ./common.yaml#/components/schemas/TxnSource
+        origin:
+          $ref: ./common.yaml#/components/schemas/Origin
+        vessel:
+          $ref: ./common.yaml#/components/schemas/VesselRef
+        article:
+          $ref: ./common.yaml#/components/schemas/ArticleRef
+        quantity_cans:
+          type: integer
+          description: Signed and never 0 - receipts and baseline positive, consumption negative, adjustment either.
+        unit_volume_liters:
+          type: [number, 'null']
+          description: Copied from the article at posting; later master-list edits never change it. Null for misc items.
+        volume_liters:
+          type: [number, 'null']
+          description: quantity_cans x unit_volume_liters (signed). Null for misc items.
+        recorded_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: When the movement happened (tablet clock for device rows).
+        created_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: When the server saved it.
+        device:
+          description: Device rows - the tablet that recorded it. Null for portal rows.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/DeviceRef
+          - type: 'null'
+        recorded_by:
+          description: Portal rows - the admin. Null for device rows (they name no person).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/UserRef
+          - type: 'null'
+        checkin_line:
+          description: Receipts - the check-in line it posted.
+          oneOf:
+          - $ref: '#/components/schemas/CheckinLineRef'
+          - type: 'null'
+        reason:
+          type: [string, 'null']
+          description: Required for adjustments.
+        batch_number:
+          type: [string, 'null']
+        client_batch_id:
+          description: Groups rows confirmed together (e.g. one baseline count).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          - type: 'null'
+        unrecognised_scan_id:
+          description: Set exactly when source is review_match.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          - type: 'null'
+    ConsumptionRollup:
+      type: object
+      required: [group_by, from, to, oldest_synced_at, totals, rows]
+      properties:
+        group_by:
+          type: string
+          enum: [article, vessel, customer]
+        from:
+          $ref: ./common.yaml#/components/schemas/Date
+        to:
+          $ref: ./common.yaml#/components/schemas/Date
+        oldest_synced_at:
+          description: The oldest last sync of the vessels behind these figures; null when there are none.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        totals:
+          type: object
+          required: [scans, cans, liters]
+          properties:
+            scans:
+              type: integer
+            cans:
+              type: integer
+            liters:
+              type: number
+              description: Sum of the rows that have liters.
+        rows:
+          type: array
+          items:
+            type: object
+            required: [scans, cans, liters]
+            properties:
+              article:
+                $ref: ./common.yaml#/components/schemas/ArticleRef
+              vessel:
+                $ref: ./common.yaml#/components/schemas/VesselRef
+              customer:
+                $ref: ./common.yaml#/components/schemas/CustomerRef
+              last_synced_at:
+                description: Vessel rows - the vessel's last sync; customer rows - the oldest of its vessels'.
+                oneOf:
+                - $ref: ./common.yaml#/components/schemas/Timestamp
+                - type: 'null'
+              scans:
+                type: integer
+                description: Consumption transactions counted (one scan can cover several cans).
+              cans:
+                type: integer
+              liters:
+                $ref: '#/components/schemas/Liters'
+    UnrecognisedScan:
+      type: object
+      required: [id, scan_kind, vessel, device, raw_article_number, raw_label_json, quantity_cans, checkin_line, client_batch_id, batch_number, recorded_at, created_at, status, matched_article, matched_by, matched_at]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        scan_kind:
+          type: string
+          enum: [receipt, consumption, baseline]
+        vessel:
+          $ref: ./common.yaml#/components/schemas/VesselRef
+        device:
+          $ref: ./common.yaml#/components/schemas/DeviceRef
+        raw_article_number:
+          type: string
+          description: The article number as read; not blank.
+          examples: ['17906l']
+        raw_label_json:
+          type: [object, 'null']
+          description: The other label fields as read.
+        quantity_cans:
+          type: integer
+          minimum: 1
+        checkin_line:
+          description: Receipts - the check-in line it came from.
+          oneOf:
+          - $ref: '#/components/schemas/CheckinLineRef'
+          - type: 'null'
+        client_batch_id:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          - type: 'null'
+        batch_number:
+          type: [string, 'null']
+        recorded_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Tablet clock.
+        created_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Server time.
+        status:
+          type: string
+          enum: [open, matched]
+        matched_article:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/ArticleRef
+          - type: 'null'
+        matched_by:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/UserRef
+          - type: 'null'
+        matched_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+    ItemEvent:
+      type: object
+      description: |
+        One consumption (FR-07, cans taken out, each counted as fully used) or one baseline line
+        (FR-08, opening stock), sent as a sync event. quantity_cans is always positive here;
+        consumption is stored negative. Baseline lines confirmed together share client_batch_id.
+        An article number not in the master list is held as an unrecognised scan (scan_kind
+        consumption or baseline; client_scan_id = client_txn_id), never quarantined. Once the first
+        baseline has posted (vessel.baseline_batch_id set), a baseline line from another
+        client_batch_id is held as baseline_closed.
+      required: [event_type, client_event_id, client_txn_id, kind, source, article_number, quantity_cans, recorded_at]
+      properties:
+        event_type:
+          type: string
+          const: item
+        client_event_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        client_txn_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: Unique per tablet; also the unrecognised scan's client_scan_id if the article is unknown.
+        kind:
+          type: string
+          enum: [consumption, baseline]
+        source:
+          type: string
+          enum: [label_scan, manual_entry]
+        article_number:
+          type: string
+          minLength: 1
+          description: As scanned or entered; not format-checked here.
+        quantity_cans:
+          type: integer
+          description: At least 1. Less is held as invalid_quantity.
+        recorded_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        client_batch_id:
+          description: Required for a baseline line (groups one baseline count).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Uuid
+          - type: 'null'
+        batch_number:
+          type: [string, 'null']
+        raw_label_json:
+          type: object
+          description: The other label fields as read (kept on an unrecognised scan).
+    AdjustmentEvent:
+      type: object
+      description: |
+        A stock correction made on the tablet outside a receipt (FR-13), sent as a sync event.
+        Either sign. A reason is required: a missing or blank reason is held as reason_required. The
+        tablet picks the article from its downloaded master list. unrecognised_scan takes only
+        receipt, consumption and baseline, so an adjustment with an unknown article number is held as
+        invalid_payload, the catch-all.
+      required: [event_type, client_event_id, client_txn_id, article_number, quantity_cans, recorded_at]
+      properties:
+        event_type:
+          type: string
+          const: adjustment
+        client_event_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        client_txn_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        article_number:
+          $ref: ./common.yaml#/components/schemas/ArticleNumber
+        quantity_cans:
+          type: integer
+          description: Positive adds cans, negative removes them. 0 is held as invalid_quantity.
+        reason:
+          type: [string, 'null']
+          description: Required; missing or blank is held as reason_required.
+        recorded_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp

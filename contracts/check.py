@@ -8,8 +8,9 @@ import sys
 import yaml
 
 HERE = pathlib.Path(__file__).parent
-FILES = ['common.yaml', 'tablet-sync.yaml', 'receiving.yaml', 'inventory.yaml', 'transactions.yaml',
-         'identity.yaml', 'customers-vessels.yaml', 'devices.yaml', 'articles.yaml', 'audit.yaml']
+FILES = ['common.yaml', 'domain-1-customers-vessels-users.yaml', 'domain-2-tablets-enrolment-sync.yaml',
+         'domain-3-article-master.yaml', 'domain-4-delivery-notes.yaml', 'domain-5-stock-ledger.yaml',
+         'domain-6-audit.yaml']
 docs = {f: yaml.safe_load((HERE / f).read_text(encoding='utf-8')) for f in FILES}
 errors = []
 

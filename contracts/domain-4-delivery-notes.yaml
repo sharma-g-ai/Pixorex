@@ -1,0 +1,665 @@
+openapi: 3.1.0
+info:
+  title: SeaStock MVP API - Domain 4, delivery notes
+  version: 0.3.0
+  contact:
+    name: SeaStock backend team (Amzur)
+  summary: Delivery notes from the ERP, assigning flagged notes, the PDF, the tablet's notes to check in, and the check-in event.
+  description: |
+    Data Models v5 Domain 4: delivery_note, delivery_note_checkin, delivery_note_checkin_line.
+    BRD v1.3 FR-04, FR-05 (tally, adjust and confirm). BRD v1.3 FR-01 and D-07 describe the crew
+    scanning the note on the tablet and no images kept; v5 (decisions of 6 and 9 Nov) replaces
+    that with the server flow below, to be recorded in BRD v1.4.
+
+    Flow:
+    1. A delivery note reaches the server from PPG's ERP as a PDF. The server scans it, reads the
+       header, the IMO and the lines, keeps the PDF in object storage and logs its location on the
+       note. The file comes in through POST /delivery-notes/intake: PDF from the ERP for now, built
+       so other file types and channels can be added later without changing it (SD-23, 10 Nov).
+    2. The server assigns the note to the active vessel with that IMO. If the IMO was not read, is
+       blank, or matches no active vessel, the note stays unassigned and is flagged: an audit row
+       (dn_not_on_vessel_list) is written, admins are notified, and the note is listed on the
+       Overview until an admin assigns it. Before flagging, the server runs a second extraction pass
+       (Geet, 9 Nov). Nothing reaches a tablet or stock until the note has a vessel.
+    3. The vessel's tablet downloads its assigned notes at sync, the crew counts each item offline,
+       records any difference with a reason and confirms. The check-in uploads at the next sync
+       (CheckinEvent, sent through the domain-2 sync endpoints) and posts the receipt into stock.
+
+    dn_number is stored in one clean form (upper case, every space removed) and is unique across
+    the system (confirmed 10 Nov), so a note can never be stored or posted twice. The tablet never
+    chooses the vessel: it can check in only notes assigned to its own vessel. A note has one
+    check-in; check-ins are insert-only, and a correction after confirming is a stock adjustment
+    (FR-13). Whether a note is unassigned, assigned or checked in is read from its vessel and its
+    check-in, not stored.
+servers:
+- url: /api/v1
+tags:
+- name: Delivery notes
+- name: Tablet
+paths:
+  /delivery-notes:
+    get:
+      tags: [Delivery notes]
+      operationId: listDeliveryNotes
+      summary: Delivery notes (portal)
+      description: |
+        Screens: Overview (flagged notes to assign, status=unassigned) and Activity > Delivery
+        notes. Newest first (created_at, when the note arrived from the ERP). An unassigned note has
+        no vessel and so no customer: only a ppg_admin sees unassigned notes; a customer_admin sees
+        notes assigned to their own vessels. Accept: text/csv returns the same rows as CSV, unpaged;
+        with rows=lines the CSV has one row per check-in line instead (the tally, for reports by
+        article). article_id keeps notes whose check-in has a line of that article.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-04, FR-05, FR-24]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/DeliveryNoteStatus'
+      - $ref: ./common.yaml#/components/parameters/CustomerFilter
+      - $ref: ./common.yaml#/components/parameters/VesselFilter
+      - $ref: ./common.yaml#/components/parameters/From
+      - $ref: ./common.yaml#/components/parameters/To
+      - name: tally
+        in: query
+        required: false
+        description: Checked-in notes only - all lines matched, or at least one difference.
+        schema:
+          type: string
+          enum: [matched, differences]
+      - name: article_id
+        in: query
+        required: false
+        description: Only notes whose check-in has a line of this article.
+        schema:
+          $ref: ./common.yaml#/components/schemas/Uuid
+      - name: rows
+        in: query
+        required: false
+        description: CSV only. notes = one row per note; lines = one row per check-in line (line_no, article, note_qty, received_qty, result, reason, batch_number) with its note's DN number and vessel.
+        schema:
+          type: string
+          enum: [notes, lines]
+          default: notes
+      - name: q
+        in: query
+        required: false
+        description: Search DN number or customer reference.
+        schema:
+          type: string
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeliveryNoteSummary'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /delivery-notes/{deliveryNoteId}:
+    get:
+      tags: [Delivery notes]
+      operationId: getDeliveryNote
+      summary: One delivery note with its expected lines and its check-in (portal)
+      description: Screen - the delivery note detail (header as read, expected lines, the tally line by line).
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-04, FR-05]
+      x-ticket: PIX-58
+      x-sprint: SeaStock Sprint 3
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeliveryNoteId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+              examples:
+                checkedIn:
+                  value:
+                    id: 8d2e0a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b
+                    dn_number: '5324641215'
+                    dn_date: '2026-11-06'
+                    customer_reference: PO 4500912273
+                    imo_on_note: '9074729'
+                    vessel_name_on_note: MV ALPHA ONE
+                    status: checked_in
+                    vessel: {id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d, imo_number: '9074729', name: MV Alpha One, customer: {id: 8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d, customer_code: C-1001, name: Alpha Shipping}}
+                    assigned_by: null
+                    assigned_at: '2026-11-06T08:00:05Z'
+                    created_at: '2026-11-06T08:00:05Z'
+                    note_lines_count: 2
+                    differences: 1
+                    note_lines:
+                    - {line_no: 1, article_number: '179061', qty_cans: 8}
+                    - {line_no: 2, article_number: '184102', qty_cans: 4}
+                    checkin:
+                      id: 4c3b2a19-0f8e-4d7c-9b6a-5e4d3c2b1a09
+                      device: {id: 9e8f7a6b-5c4d-4e3f-8a2b-1c0d9e8f7a6b, tablet_code: TAB-0104, platform: android, model: Samsung Galaxy Tab Active5}
+                      started_at: '2026-11-08T10:02:00Z'
+                      completed_at: '2026-11-08T10:40:00Z'
+                      created_at: '2026-11-08T19:05:11Z'
+                      lines:
+                      - {line_no: 1, article_number: '179061', article: {id: 5b1c3d2e-4f6a-4b8c-9d0e-1f2a3b4c5d6e, article_number: '179061', product_name: SIGMACOVER 350, item_class: paint, shade: Grey 5177, component_type: base, unit_volume_liters: 20, status: active}, unrecognised_scan: null, note_qty: 8, received_qty: 8, result: matched, reason: null, batch_number: B789201}
+                      - {line_no: 2, article_number: '184102', article: {id: 6c2d4e3f-5a7b-4c9d-8e1f-2a3b4c5d6e7f, article_number: '184102', product_name: SIGMADUR 550, item_class: paint, shade: White 7000, component_type: base, unit_volume_liters: 20, status: active}, unrecognised_scan: null, note_qty: 4, received_qty: 3, result: short, reason: One can dented and leaking; not taken into the locker., batch_number: null}
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /delivery-notes/{deliveryNoteId}/assign:
+    post:
+      tags: [Delivery notes]
+      operationId: assignDeliveryNote
+      summary: Assign a flagged note to a vessel, or move a note to another vessel
+      description: |
+        Sets vessel_id, assigned_by (the caller) and assigned_at. Allowed until the note is checked
+        in; after that its vessel cannot change. The note then leaves the Overview's flagged list and
+        reaches that vessel's tablet at its next sync. If the note was moved away from a vessel whose
+        tablet then checks it in, that check-in is held as dn_not_assigned_to_vessel. Only an
+        active vessel (409 vessel-inactive), because v5 matches notes only to active vessels. PPG
+        Admins only: flagged notes are shown on the PPG Admin dashboard (Geet, 9 Nov) and an
+        unassigned note has no customer. Writes an audit row (dn_assigned).
+      x-roles: [ppg_admin]
+      x-brd: [FR-04]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeliveryNoteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vessel_id]
+              additionalProperties: false
+              properties:
+                vessel_id:
+                  $ref: ./common.yaml#/components/schemas/Uuid
+            examples:
+              assign:
+                value:
+                  vessel_id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+      responses:
+        '200':
+          description: Assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '400':
+          $ref: ./common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '403':
+          $ref: ./common.yaml#/components/responses/Forbidden
+        '404':
+          description: Note or vessel not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '409':
+          description: 'Already checked in, so the vessel cannot change; or the vessel is inactive. Problem types: /problems/note-checked-in, /problems/vessel-inactive.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+  /delivery-notes/{deliveryNoteId}/document:
+    get:
+      tags: [Delivery notes]
+      operationId: getDeliveryNoteDocument
+      summary: A short-lived link to the note's PDF (portal)
+      description: Screen - delivery note detail, View PDF, so admins can check the tally against the source document.
+      x-roles: [ppg_admin, customer_admin]
+      x-brd: [FR-04]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - portalBearer: []
+      parameters:
+      - $ref: '#/components/parameters/DeliveryNoteId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/DocumentLink
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /tablet/delivery-notes:
+    get:
+      tags: [Tablet]
+      operationId: listTabletDeliveryNotes
+      summary: Delivery notes assigned to the tablet's vessel and not yet checked in
+      description: |
+        Screen: tablet - delivery notes to check in. Downloaded at sync so the crew can count
+        offline. A note moved to another vessel before check-in drops off this list.
+      x-roles: [tablet]
+      x-brd: [FR-04, FR-10, FR-11]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - tabletSignature: []
+      parameters:
+      - $ref: ./common.yaml#/components/parameters/Cursor
+      - $ref: ./common.yaml#/components/parameters/Limit
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TabletDeliveryNote'
+                  page:
+                    $ref: ./common.yaml#/components/schemas/PageInfo
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+  /tablet/delivery-notes/{deliveryNoteId}/document:
+    get:
+      tags: [Tablet]
+      operationId: getTabletDeliveryNoteDocument
+      summary: A short-lived link to the PDF of a note assigned to the tablet's vessel
+      description: Screen - tablet, view PDF. A note not assigned to the tablet's vessel is 404.
+      x-roles: [tablet]
+      x-brd: [FR-04]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - tabletSignature: []
+      parameters:
+      - $ref: '#/components/parameters/DeliveryNoteId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/DocumentLink
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ./common.yaml#/components/responses/NotFound
+  /delivery-notes/intake:
+    post:
+      tags: [Delivery notes]
+      operationId: intakeDeliveryNote
+      summary: Receive one delivery note file from PPG's ERP (server to server); PDF for now
+      description: |
+        Built to take more later, settled on PDF for now (SD-23, decided 10 Nov):
+        - File types: the request is one file plus its media type. Accepted today: application/pdf.
+          Another type can be added to the accepted list later with no change to this request or
+          its response; a type not accepted gives 415 and lists the accepted types.
+        - Channels: today the ERP side posts the file here with the intake key. Other channels (for
+          example an e-mail inbox or a file drop) can be added later as adapters that call this
+          same intake, so reading, matching, flagging and audit stay in one place. source names the
+          channel; it is kept in the dn_received audit row's details (v5 has no column for it on
+          delivery_note).
+
+        The server scans the PDF and reads the header (DN number, date, customer reference, vessel
+        name, IMO) and the lines, keeps the PDF in object storage (document_key, document_sha256),
+        and stores the note with extracted_json and note_lines. It then assigns the note to the
+        active vessel whose IMO matches the clean IMO read. If the IMO is not read, blank or matches
+        no active vessel, it runs a second extraction pass; if there is still no match, the note is
+        stored unassigned and flagged: an audit row dn_not_on_vessel_list is written and the admins
+        are notified. Writes an audit row dn_received (actor system).
+
+        dn_number is unique across the system, so a note sent again with the same DN number is
+        refused (409). A flagged note is fixed by assigning it (assignDeliveryNote), not by
+        sending it again.
+
+        A file whose DN number cannot be read is refused with 422 and nothing is stored, because v5
+        stores no note without a dn_number; the sender fixes the file and sends it again.
+      x-roles: [system]
+      x-brd: [FR-01]
+      x-ticket: none
+      x-sprint: To confirm
+      security:
+      - intakeKey: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: One delivery note file. Accepted today - application/pdf.
+                source:
+                  type: string
+                  minLength: 1
+                  default: erp_upload
+                  description: The channel that delivered the file. Today erp_upload; later channels add their own value (for example email or file_drop) without changing this request.
+            encoding:
+              file:
+                contentType: application/pdf
+      responses:
+        '201':
+          description: Stored, assigned to a vessel or flagged (status unassigned).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryNote'
+        '400':
+          description: 'No file, or invalid input. Problem types: /problems/validation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '415':
+          description: 'The file type is not accepted (today only application/pdf); detail lists the accepted types. Problem types: /problems/unsupported-file-type.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '401':
+          $ref: ./common.yaml#/components/responses/Unauthorized
+        '409':
+          description: 'A note with this DN number is already stored. Problem types: /problems/dn-number-in-use.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+        '422':
+          description: 'The DN number could not be read, so no note can be stored; nothing is kept. Problem types: /problems/dn-not-read.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
+components:
+  securitySchemes:
+    intakeKey:
+      $ref: ./common.yaml#/components/securitySchemes/intakeKey
+    portalBearer:
+      $ref: ./common.yaml#/components/securitySchemes/portalBearer
+    tabletSignature:
+      $ref: ./common.yaml#/components/securitySchemes/tabletSignature
+  parameters:
+    DeliveryNoteId:
+      name: deliveryNoteId
+      in: path
+      required: true
+      schema:
+        $ref: ./common.yaml#/components/schemas/Uuid
+  schemas:
+    DeliveryNoteStatus:
+      type: string
+      description: unassigned (no vessel; flagged for admins), assigned (has a vessel, no check-in), checked_in (its check-in exists). Derived, not stored.
+      enum: [unassigned, assigned, checked_in]
+    LineResult:
+      type: string
+      description: Computed by the database from note_qty and received_qty.
+      enum: [matched, short, over, not_received, not_on_note]
+    NoteLine:
+      type: object
+      description: One expected line as read from the PDF (delivery_note.note_lines).
+      required: [line_no, article_number, qty_cans]
+      properties:
+        line_no:
+          type: integer
+          minimum: 1
+        article_number:
+          type: string
+          description: As read from the PDF.
+        qty_cans:
+          type: integer
+          minimum: 1
+    DeliveryNoteSummary:
+      type: object
+      required: [id, dn_number, dn_date, customer_reference, imo_on_note, vessel_name_on_note, status, vessel, assigned_by, assigned_at, created_at, note_lines_count, differences]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        dn_number:
+          type: string
+          description: Clean form - upper case, no spaces. Unique across the system.
+          examples: ['5324641215']
+        dn_date:
+          description: As read from the PDF.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Date
+          - type: 'null'
+        customer_reference:
+          type: [string, 'null']
+        imo_on_note:
+          type: [string, 'null']
+          description: As read by the server, in the same clean form as vessel.imo_number. Null when not read or blank.
+        vessel_name_on_note:
+          type: [string, 'null']
+          description: Display only; never matched.
+        status:
+          $ref: '#/components/schemas/DeliveryNoteStatus'
+        vessel:
+          description: Null while unassigned (flagged).
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/VesselRef
+          - type: 'null'
+        assigned_by:
+          description: The admin who assigned it; null when the server matched it by IMO, or while unassigned.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/UserRef
+          - type: 'null'
+        assigned_at:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Timestamp
+          - type: 'null'
+        created_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: When the note arrived from the ERP.
+        note_lines_count:
+          type: integer
+          description: Expected lines read from the PDF.
+        differences:
+          type: [integer, 'null']
+          description: Checked-in notes - tally lines whose result is not matched (0 = all matched). Null before check-in.
+    DeliveryNote:
+      allOf:
+      - $ref: '#/components/schemas/DeliveryNoteSummary'
+      - type: object
+        required: [note_lines, checkin]
+        properties:
+          note_lines:
+            type: array
+            items:
+              $ref: '#/components/schemas/NoteLine'
+          checkin:
+            description: Null until the tablet's check-in arrives.
+            oneOf:
+            - $ref: '#/components/schemas/Checkin'
+            - type: 'null'
+    Checkin:
+      type: object
+      description: delivery_note_checkin with its tally lines. Insert-only.
+      required: [id, device, started_at, completed_at, created_at, lines]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        device:
+          $ref: ./common.yaml#/components/schemas/DeviceRef
+        started_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Tablet clock.
+        completed_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Tablet clock; not earlier than started_at.
+        created_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Server clock, when it was saved.
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/CheckinLine'
+    CheckinLine:
+      type: object
+      description: One delivery_note_checkin_line (the tally).
+      required: [line_no, article_number, article, unrecognised_scan, note_qty, received_qty, result, reason, batch_number]
+      properties:
+        line_no:
+          type: integer
+          minimum: 1
+        article_number:
+          type: string
+          description: As scanned or counted.
+        unrecognised_scan:
+          description: |
+            Lines whose article was not in the master list - the held scan that points at this line.
+            The line itself is insert-only and keeps article null; once a PPG Admin matches the
+            scan, matched_article is the article it was posted to.
+          oneOf:
+          - type: object
+            required: [id, status, matched_article]
+            properties:
+              id:
+                $ref: ./common.yaml#/components/schemas/Uuid
+              status:
+                type: string
+                enum: [open, matched]
+              matched_article:
+                oneOf:
+                - $ref: ./common.yaml#/components/schemas/ArticleRef
+                - type: 'null'
+          - type: 'null'
+        article:
+          description: Set by exact lookup of the article number (a retired article still matches); null = not in the master list, held as an unrecognised scan.
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/ArticleRef
+          - type: 'null'
+        note_qty:
+          type: [integer, 'null']
+          description: From the note's line with this line_no; null = not on the note.
+        received_qty:
+          type: integer
+          minimum: 0
+        result:
+          $ref: '#/components/schemas/LineResult'
+        reason:
+          type: [string, 'null']
+          description: Required whenever received differs from the note.
+        batch_number:
+          type: [string, 'null']
+    TabletDeliveryNote:
+      type: object
+      required: [id, dn_number, dn_date, customer_reference, vessel_name_on_note, assigned_at, note_lines]
+      properties:
+        id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: Send this as delivery_note_id in the check-in.
+        dn_number:
+          type: string
+        dn_date:
+          oneOf:
+          - $ref: ./common.yaml#/components/schemas/Date
+          - type: 'null'
+        customer_reference:
+          type: [string, 'null']
+        vessel_name_on_note:
+          type: [string, 'null']
+        assigned_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+        note_lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoteLine'
+    CheckinEvent:
+      type: object
+      description: |
+        The crew's check-in of one assigned note (BRD section 5 steps 3b to 3f; FR-03 to FR-05),
+        sent as a sync event. record_checkin() saves the check-in, its lines and their stock
+        postings in one transaction: all of it lands or none. Each line with received_qty above 0
+        posts once: a receipt (source checkin) when the article is known, otherwise an unrecognised
+        scan (scan_kind receipt) for a PPG Admin.
+
+        Lines on the note use the note's line_no; the server takes note_qty from that note line and
+        ignores any quantity the tablet sends. A line_no not on the note is an item not on the note
+        (note_qty null), which must have been received.
+
+        Held (quarantined) instead of posting: the note is already checked in (checkin_exists); the
+        note is not assigned to this tablet's vessel (dn_not_assigned_to_vessel); a line differs from
+        the note without a reason (reason_required); an item not on the note with 0 received
+        (invalid_quantity); a line number repeated in the check-in (invalid_line_no); anything else
+        malformed (invalid_payload).
+      required: [event_type, client_event_id, delivery_note_id, started_at, completed_at, lines]
+      properties:
+        event_type:
+          type: string
+          const: checkin
+        client_event_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+        delivery_note_id:
+          $ref: ./common.yaml#/components/schemas/Uuid
+          description: From GET /tablet/delivery-notes.
+        started_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Tablet clock when the check-in started.
+        completed_at:
+          $ref: ./common.yaml#/components/schemas/Timestamp
+          description: Tablet clock when the crew confirmed; not earlier than started_at.
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/CheckinLineInput'
+      x-rule: 'SD-22, decided 10 Nov: delivery_note_checkin has no client ID, so a check-in for a note that already has one is a duplicate when it comes from the same device (a re-send), and is held as checkin_exists when it comes from another device.'
+    CheckinLineInput:
+      type: object
+      required: [line_no, article_number, received_qty]
+      properties:
+        line_no:
+          type: integer
+          minimum: 1
+          description: Unique within the check-in.
+        article_number:
+          type: string
+          minLength: 1
+          description: As scanned or entered; not format-checked here. An unknown number is held as an unrecognised scan.
+        received_qty:
+          type: integer
+          description: 0 = flagged not received. Below 0, or 0 on a line not on the note, is held as invalid_quantity.
+        reason:
+          type: [string, 'null']
+          description: Required whenever received differs from the note; missing is held as reason_required.
+        batch_number:
+          type: [string, 'null']
+        raw_label_json:
+          type: object
+          description: The other label fields as read; kept on the unrecognised scan if the article is unknown.

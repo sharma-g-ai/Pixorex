@@ -1,18 +1,20 @@
 # SeaStock database
 
-PostgreSQL schema for SeaStock Data Models V2 (30 Oct 2026): 16 tables in 6 domains, in plain SQL.
-SeaStock is its own application, so this database shares nothing with any other product.
+PostgreSQL schema for SeaStock Data Models v5 (10 Nov 2026, changes 1 to 7): 16 tables in 6
+domains, in plain SQL. SeaStock is its own application, so this database shares nothing with any
+other product. The API contracts it serves are in `contracts/`.
 
 ## Files
 
 | File | Holds |
 | --- | --- |
-| `migrations/0001_foundation.sql` | Roles and the shared checks every other file reuses |
-| `migrations/0002` to `0007` | One file per V2 domain, with its tables, indexes and triggers |
-| `migrations/0008_functions.sql` | The actions V2 names, plus the portal actions in `contracts/` |
+| `migrations/0001_foundation.sql` | Roles and the shared helpers every other file reuses, including `clean_imo()` |
+| `migrations/0002` to `0007` | One file per v5 domain, with its tables, indexes and triggers |
+| `migrations/0008_functions.sql` | The actions v5 names, plus the portal and intake actions in `contracts/` |
 | `migrations/0009_permissions.sql` | What `seastock_api` and `seastock_tablet` may do, and row-level security |
+| `migrations/0010_api_support.sql` | Portal adjustment idempotency, the daily enrolment-code cleanup, and the API keeping `device.app_version` current |
 | `apply.sql` | Builds everything in one transaction |
-| `tests/rules.sql` | Checks V2's rules against an empty database |
+| `tests/rules.sql` | Checks v5's rules against an empty database (186 checks) |
 
 ## Set up locally
 
@@ -26,6 +28,10 @@ product's database, so leave it alone. Run this once in PowerShell, from this fo
 It asks for the superuser password and a new password for `seastock_owner`, then creates the
 `seastock` database. Keep both passwords out of the repository.
 
+A `seastock` database built from the earlier V2 migrations must be dropped and created again,
+because 0001 to 0010 were rewritten for v5 (drop the `seastock` database and the
+`seastock_owner`, `seastock_api` and `seastock_tablet` roles, then run the setup above).
+
 ## Test
 
 `tests/rules.sql` leaves test rows and tables behind, so run it on a throwaway database as a
@@ -38,34 +44,41 @@ psql -d seastock_test -q -t -f tests/rules.sql
 
 ## Rules to keep
 
-- Sign-in lives in the identity provider. `vessel.auth_subject` and `app_user.external_subject`
-  hold its ID, and no password is stored here.
-- Only hashes of enrolment codes, invite tokens and tablet credentials are stored. The API makes
-  the code, shows it once and passes the hash.
+- Sign-in lives in SeaStock's Keycloak. The API matches a portal user to `app_user` by e-mail
+  (unique, lower case); `vessel.auth_subject` holds the vessel's sign-in account. No password is
+  stored here.
+- A tablet's key pair is its only credential: `device.public_key` verifies its signed calls. Only
+  keyed hashes of enrolment codes and invite tokens are stored.
+- `clean_imo()` is the one IMO rule: the vessel check, the delivery note intake and the API all use
+  it. No check-digit rule (v5).
 - Reuse the shared helpers: `reject_change()` for anything insert-only or final, `write_audit()`
-  for audit rows, `require_user()`, `require_ppg_admin()` and `require_vessel_access()` for who may
-  act, `enrolment_state()` for whether a code can enrol.
-- `is_valid_imo()` is the same rule as `isValidImo` in `web/src/data/queries.ts`. Change both together.
+  for audit rows (it fills the customer from the vessel), `require_user()`, `require_ppg_admin()`
+  and `require_vessel_access()` for who may act, `enrolment_state()` for whether a code can enrol.
+- Delivery notes, check-ins and the ledger are written only through `receive_delivery_note()`,
+  `assign_delivery_note()`, `record_checkin()` and the ledger triggers. `record_checkin()` returns
+  the outcome; the API holds a quarantined check-in in `quarantined_event` with the code given.
 - A tablet request runs as `SET LOCAL ROLE seastock_tablet` with `SET LOCAL seastock.device_id`.
 
-## Waiting on a decision
+## Decided points built in
 
-Built the way V2 and the contracts say today. Each is a small change if the answer differs.
-
-| Point | Today |
+| Point | Built |
 | --- | --- |
-| Article number format (SD-8) | Exactly 6 digits |
-| Import columns (SD-8) | `customer_code`, `name`, `imo_number`; final once the PPG Excel files arrive |
-| Who adjusts stock from the portal (SD-2) | PPG Admin or the vessel's Customer Admin |
-| Who closes held events (SD-3) | PPG Admin |
-| A wrong IMO on a delivery note (SD-19) | Accepted and flagged |
-| Enrolment code validity | 72 hours |
-| Invite expiry (SD-14) | Required, and the API sets the period |
-| PPG Admin scope (SD-9) | All customers |
+| Article number | 5 to 8 digits; never deleted, number never changes; retire and back |
+| Article import | All-or-nothing; gallons converted (3.785411784 L); misc = starts 600 or no volume; existing articles left as they are |
+| Vessel import | PPG Admin only; all-or-nothing; keyed on the clean IMO; existing vessels left as they are |
+| Held events | Seven codes; `invalid_payload` is the catch-all |
+| Baseline | After the first baseline posts, a baseline from another batch is refused (`baseline_closed`) |
+| Assigning notes | PPG Admin only, active vessels only, until checked in |
+| Re-sent check-in | Same device = duplicate; another device = `checkin_exists` |
+| Enrolment codes | 72 hours; unique keyed hash across the table; unused expired or cancelled codes deleted by `cleanup_enrolment_codes()` |
 
-The audit log keeps every month it has a partition for. V2 states no retention period.
+## Scheduled jobs (run by the owner)
 
-## Not here yet
+- `select ensure_audit_log_partitions();` monthly. The migration creates the current month plus 17.
+- `select cleanup_enrolment_codes();` daily.
 
-The sync upload itself is API work: it decides, event by event, what to insert and what to hold as
-`duplicate_dn_number`, `baseline_closed` and so on. The tables and triggers it writes to are here.
+## Not here
+
+Customers and the first users are seeded by a migration from PPG's lists (v5); no PPG customer list
+is in hand yet, so no seed file is included. The audit log keeps every month it has a partition
+for; v5 states no retention period.
