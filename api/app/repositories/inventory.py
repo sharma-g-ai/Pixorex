@@ -114,13 +114,18 @@ async def groups(
     limit: int,
 ) -> tuple[int, int, list[dict[str, Any]]]:
     """(values found, scans found, one page of values), the biggest count first. The other
-    fields come from the latest scan of each value; varies marks the ones its scans disagree on."""
+    fields come from the latest scan that has each; varies marks the ones its scans disagree on."""
     scans, params = _scans(kind, bu_id, place=place, since=since, until=until)
-    differs = []
+    differs, latest = [], []
     for i, key in enumerate(columns):
         params[f"col{i}"] = key
         plain = f"nullif(lower(btrim(vals ->> %(col{i})s)), '')"
         differs.append(f"CASE WHEN count(DISTINCT {plain}) > 1 THEN %(col{i})s::text END")
+        # A label the phone read less of must not blank what the other scans know.
+        latest.append(
+            f"%(col{i})s::text, (array_agg(btrim(vals ->> %(col{i})s)"
+            f" ORDER BY captured_at DESC, id DESC) FILTER (WHERE {plain} IS NOT NULL))[1]"
+        )
     varies = f"array_remove(ARRAY[{', '.join(differs)}]::text[], NULL)"
     having = ""
     if q:
@@ -139,7 +144,7 @@ async def groups(
         f"WITH v AS ({scans}), g AS (SELECT value_key, count(*) AS n,"
         f" {_USUAL} AS value,"
         " array_agg(DISTINCT written) AS spellings, max(captured_at) AS last_scanned_at,"
-        " (array_agg(vals ORDER BY captured_at DESC, id DESC))[1] AS latest,"
+        f" jsonb_build_object({', '.join(latest)}) AS latest,"
         f" {varies} AS varies FROM v GROUP BY value_key{having}),"
         f" p AS (SELECT * FROM g WHERE {page} ORDER BY n DESC, value_key LIMIT %(limit)s)"
         " SELECT t.values_total, t.scans_total, p.*,"

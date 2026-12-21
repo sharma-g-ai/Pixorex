@@ -1378,7 +1378,7 @@ components:
             type:
             - string
             - 'null'
-          description: The value of each of columns (by field_key) on the latest of its scans.
+          description: The value of each of columns (by field_key) on the latest of its scans that has one.
         varies:
           type: array
           items:

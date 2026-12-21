@@ -162,6 +162,17 @@ def test_scans_of_one_batch_count_together(store: Store, inventory: Any) -> None
     assert inventory(user=ERIN)["items"] == body["items"]
 
 
+def test_a_blank_on_the_latest_scan_keeps_the_value_the_others_have(
+    store: Store, inventory: Any
+) -> None:
+    store.scan("B-7", days_ago=2, product="Enamel", size="1 L")
+    store.scan("B-7", days_ago=1, product="Gloss")
+    store.scan("B-7", product=" ")
+    (line,) = inventory()["items"]
+    assert line["details"] == {"product": "Gloss", "size": "1 L"}
+    assert line["varies"] == ["product"]
+
+
 def test_only_submitted_scans_count_by_their_current_value(store: Store, inventory: Any) -> None:
     for status in (None, "closed", "discarded"):
         store.scan("B-1", status=status)

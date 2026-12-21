@@ -499,7 +499,7 @@ export interface components {
             /** @description Other spellings counted together with it. */
             also_written: string[];
             count: number;
-            /** @description The value of each of columns (by field_key) on the latest of its scans. */
+            /** @description The value of each of columns (by field_key) on the latest of its scans that has one. */
             details: {
                 [key: string]: string | null;
             };

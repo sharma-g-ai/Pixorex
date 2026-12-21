@@ -261,7 +261,7 @@ function inventoryColumns(
         <span className="flex flex-wrap items-center gap-1.5">
           {r.details[c.field_key] ?? '—'}
           {r.varies.includes(c.field_key) && (
-            <span title="Its scans have different values here. The latest scan's is shown.">
+            <span title="Its scans have different values here. The latest one is shown.">
               <Badge tone="warning">Differs</Badge>
             </span>
           )}

@@ -167,6 +167,13 @@ void main() {
     expect(submitOn(t), isFalse);
   });
 
+  testWidgets('GIVEN an optional field nothing was read for THEN it says Not found, not Looks right', (t) async {
+    final api = ReviewApi()..scan = {...valve(), 'fields': [fieldJson('colour', 'Colour', null)]};
+    await pumpReview(t, api: api);
+    expect(find.text('Not found'), findsOneWidget);
+    expect(find.text('Looks right'), findsOneWidget); // only the legend
+  });
+
   testWidgets('GIVEN fixes and an unreadable WHEN submitted THEN the revision is sent and the screen closes',
       (t) async {
     final (api, popped) = await pumpReview(t);

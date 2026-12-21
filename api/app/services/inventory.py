@@ -40,7 +40,7 @@ class InventoryRow(BaseModel):
     value: str  # the spelling most of its scans use
     also_written: list[str]
     count: int
-    details: dict[str, str | None]  # columns[].field_key: its value on the latest scan
+    details: dict[str, str | None]  # columns[].field_key: its value on the latest scan that has one
     varies: list[str]  # the columns on which its scans disagree
     places: list[PlaceCount]
     last_scanned_at: datetime

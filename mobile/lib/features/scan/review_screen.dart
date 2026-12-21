@@ -457,6 +457,12 @@ class _FieldCardState extends State<_FieldCard> {
   @override
   Widget build(BuildContext context) {
     final a = widget.answer;
+    if (!f.isFlagged && _empty) {
+      // Nothing was read and the field is optional: "Looks right" would vouch for a blank.
+      return _Card(bar: Brand.line, label: f.label, status: 'Not found', statusColor: Brand.muted, children: [
+        Text('—', style: _mono.copyWith(fontSize: 15, color: Brand.muted)),
+      ]);
+    }
     if (!f.isFlagged) {
       return _Card(bar: _green, label: f.label, status: 'Looks right', statusColor: const Color(0xFF2C7A30), children: [
         Text(f.aiValue ?? '—', style: _mono.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
