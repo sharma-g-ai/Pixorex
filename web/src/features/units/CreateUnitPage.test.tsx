@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBuAdmins } from '../../api/buAdmins'
 import { ApiError } from '../../api/client'
@@ -30,9 +30,19 @@ function renderPage() {
     <MemoryRouter initialEntries={['/overview/new-unit']}>
       <Routes>
         <Route path="/overview/new-unit" element={<CreateUnitPage />} />
-        <Route path="/locations" element={<h1>Locations page</h1>} />
+        <Route path="/locations" element={<LocationsStub />} />
       </Routes>
     </MemoryRouter>,
+  )
+}
+
+function LocationsStub() {
+  const state = useLocation().state as { inviteNotSent?: string } | null
+  return (
+    <>
+      <h1>Locations page</h1>
+      <p>not sent: {state?.inviteNotSent ?? 'none'}</p>
+    </>
   )
 }
 
@@ -70,6 +80,26 @@ describe('CreateUnitPage', () => {
       },
       idempotencyKey: expect.any(String),
     })
+  })
+
+  it('GIVEN the BU Admin invite email is refused THEN the Locations page is told which address', async () => {
+    mutateAsync.mockResolvedValue({ bu_id: 'p12', name: 'PPG Plant 12', invite_email_sent: false })
+    renderPage()
+    type('Unit name', 'PPG Plant 12')
+    type('Facility (top location level)', 'Plant 12')
+    type('Email', 'd.okafor@ppg.com')
+    submit()
+    expect(await screen.findByText('not sent: d.okafor@ppg.com')).toBeInTheDocument()
+  })
+
+  it('GIVEN the invite email went out THEN the Locations page gets no warning', async () => {
+    mutateAsync.mockResolvedValue({ bu_id: 'p12', name: 'PPG Plant 12', invite_email_sent: true })
+    renderPage()
+    type('Unit name', 'PPG Plant 12')
+    type('Facility (top location level)', 'Plant 12')
+    type('Email', 'd.okafor@ppg.com')
+    submit()
+    expect(await screen.findByText('not sent: none')).toBeInTheDocument()
   })
 
   it('GIVEN an existing BU Admin picked WHEN submitted THEN sends their user_id', async () => {

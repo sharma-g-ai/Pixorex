@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
+from fastapi import APIRouter, Header, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.auth.context import Public, SignedIn
@@ -29,6 +29,7 @@ class Acceptance(LinkToken):
 
 class ResendResult(BaseModel):
     expires_at: datetime
+    email_sent: bool
 
 
 @router.post("/preview", operation_id="previewInvite")
@@ -51,17 +52,14 @@ async def create(
     body: invites.NewInvite,
     session: SignedIn,
     request: Request,
-    background: BackgroundTasks,
     idempotency_key: Annotated[UUID, Header()],
 ) -> Response:
     async def run() -> Response:
         result, token = await invites.create(session, body)
-        background.add_task(  # sent once: a repeated request returns the stored answer
-            mail.send_invite,
-            request.app.state.settings,
-            to=str(body.email),
-            token=token,
-            role=body.role,
+        # Sent before answering, so the screen can say when it didn't go out (the invite is
+        # kept either way). Sent once: a repeated request returns the stored answer.
+        result.email_sent = await mail.send_invite(
+            request.app.state.settings, to=str(body.email), token=token, role=body.role
         )
         return idempotency.json_response(result, 201)
 
@@ -80,14 +78,10 @@ async def list_invites(
 
 
 @router.post("/{invite_id}/resend", operation_id="resendInvite")
-async def resend(
-    invite_id: UUID, session: SignedIn, request: Request, background: BackgroundTasks
-) -> ResendResult:
+async def resend(invite_id: UUID, session: SignedIn, request: Request) -> ResendResult:
     expires, email, role, token = await invites.resend(session, invite_id)
-    background.add_task(
-        mail.send_invite, request.app.state.settings, to=email, token=token, role=role
-    )
-    return ResendResult(expires_at=expires)
+    sent = await mail.send_invite(request.app.state.settings, to=email, token=token, role=role)
+    return ResendResult(expires_at=expires, email_sent=sent)
 
 
 @router.post("/{invite_id}/cancel", operation_id="cancelInvite", status_code=204)

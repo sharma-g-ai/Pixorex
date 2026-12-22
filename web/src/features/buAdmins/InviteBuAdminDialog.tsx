@@ -15,7 +15,8 @@ interface InviteBuAdminDialogProps {
   /** Units ticked when the dialog opens, e.g. the unit the EA came from. */
   initialUnitIds?: string[]
   onClose: () => void
-  onSent: (email: string) => void
+  /** emailSent: false when the invite is saved but its email did not go out. */
+  onSent: (email: string, emailSent: boolean) => void
 }
 
 /** "Invite a BU Admin" (canvas EA 14; contract 1.8 with role bu_admin). */
@@ -43,11 +44,11 @@ export function InviteBuAdminDialog({
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null)
     try {
-      await createInvite.mutateAsync({
+      const made = await createInvite.mutateAsync({
         body: { role: 'bu_admin', email: values.email, bu_ids: values.bu_ids },
         idempotencyKey,
       })
-      onSent(values.email)
+      onSent(values.email, made.email_sent)
     } catch (err) {
       if (err instanceof ApiError && problemCode(err.problem) === 'unit-has-bu-admin') {
         return setError('bu_ids', {

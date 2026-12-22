@@ -325,8 +325,13 @@ async def change_node(session: Session, node_id: UUID, change: NodeChange) -> Lo
 
 
 async def delete_node(session: Session, node_id: UUID) -> None:
-    """Contract 2.6: the node and everything inside it."""
+    """Contract 2.6: the node and everything inside it. The top location (the facility) stays:
+    it can only be renamed."""
     node = await _editable_node(session, node_id)
+    if node["parent_id"] is None:
+        raise ProblemError(
+            400, "validation", "The top location can't be deleted. Rename it instead."
+        )
     await repo.delete(session.conn, node_id)
     await _audit(
         session,

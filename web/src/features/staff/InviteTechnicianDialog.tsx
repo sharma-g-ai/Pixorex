@@ -19,7 +19,8 @@ interface InviteTechnicianDialogProps {
   /** Pre-filled email, e.g. when re-inviting a removed technician. */
   email?: string
   onClose: () => void
-  onSent: (email: string) => void
+  /** emailSent: false when the invite is saved but its email did not go out. */
+  onSent: (email: string, emailSent: boolean) => void
 }
 
 /** "Invite a technician" dialog (canvas BU 26; contract 1.8). */
@@ -48,11 +49,11 @@ export function InviteTechnicianDialog({
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null)
     try {
-      await createInvite.mutateAsync({
+      const made = await createInvite.mutateAsync({
         body: { role: 'field_technician', email: values.email, bu_ids: values.bu_ids },
         idempotencyKey,
       })
-      onSent(values.email)
+      onSent(values.email, made.email_sent)
     } catch (err) {
       const known =
         err instanceof ApiError ? inviteServerErrors[problemCode(err.problem)] : undefined

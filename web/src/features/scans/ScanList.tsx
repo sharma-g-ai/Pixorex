@@ -48,7 +48,7 @@ interface ScanListProps {
   buId: string | null
   showUnit?: boolean
   unitTabs?: ReactNode
-  /** Choices of the Schema and Captured by filters; without them the column has no filter. */
+  /** Choices of the Equipment type and Captured by filters; without them the column has no filter. */
   schemas?: Option[]
   technicians?: Option[]
   /** The export choice for everything in view, e.g. "All scans in Plant 04". */
@@ -111,12 +111,12 @@ export function ScanList({
     },
     {
       header: (
-        <ColumnHeader label="Schema">
+        <ColumnHeader label="Equipment type">
           {schemas && (
-            <ColumnFilter label="Schema" active={filters.schemas.length > 0}>
+            <ColumnFilter label="Equipment type" active={filters.schemas.length > 0}>
               {(close) => (
                 <CheckListFilter
-                  title="Schema"
+                  title="Equipment type"
                   options={schemas}
                   selected={filters.schemas}
                   onChange={(picked) => patch({ schemas: picked })}
@@ -337,7 +337,7 @@ function filterChips(
   if (filters.schemas.length)
     chips.push({
       key: 'schema',
-      text: listChip('Schema', names(schemas, filters.schemas)),
+      text: listChip('Equipment type', names(schemas, filters.schemas)),
       onRemove: () => patch({ schemas: [] }),
     })
   if (filters.capturedBy.length)

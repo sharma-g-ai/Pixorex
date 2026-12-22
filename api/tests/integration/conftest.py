@@ -98,6 +98,9 @@ def api(database: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Iterator[A
     sent: list[dict[str, str]] = []
 
     async def fake_send(settings: Any, *, to: str, token: str, role: str) -> bool:
+        """An address with "bounce" in it is refused, like a mail server saying no."""
+        if "bounce" in to:
+            return False
         sent.append({"to": to, "token": token, "role": role})
         return True
 

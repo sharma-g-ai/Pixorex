@@ -10,12 +10,15 @@ import { TextField } from '../../components/TextField'
 import { UnitChecklist, type UnitOption } from '../../components/UnitChecklist'
 import { zodResolver } from '../../lib/zodResolver'
 import { removeBuAdminSchema, type RemoveBuAdminValues } from './buAdminForms'
+import { inviteNotice } from '../invites/inviteNotice'
+import type { Notice } from '../invites/useInviteActions'
 
 interface RemoveBuAdminDialogProps {
   admin: BuAdmin
   options: UnitOption[]
   onClose: () => void
-  onRemoved: (message: string) => void
+  /** What to say: an error notice when the replacement's invite email did not go out. */
+  onRemoved: (notice: Notice) => void
 }
 
 /** Remove a BU Admin from some or all units (canvas EA 16–18; contract 1.17). */
@@ -50,12 +53,20 @@ export function RemoveBuAdminDialog({
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null)
     try {
-      await remove.mutateAsync({
+      const result = await remove.mutateAsync({
         userId: admin.user_id,
         buIds: values.bu_ids,
         replacementEmail: values.next === 'invite' ? values.replacement_email : undefined,
       })
-      onRemoved(`${admin.full_name} was removed from ${target}.`)
+      const removed = `${admin.full_name} was removed from ${target}.`
+      onRemoved(
+        result.invite_email_sent === false && values.replacement_email
+          ? {
+              text: `${removed} ${inviteNotice(values.replacement_email, false).text}`,
+              error: true,
+            }
+          : { text: removed },
+      )
     } catch (err) {
       setFormError(errorMessage(err))
     }
@@ -95,8 +106,8 @@ export function RemoveBuAdminDialog({
           <ul className="flex list-inside list-disc flex-col gap-2">
             {all ? (
               <li>
-                {admin.full_name} is removed from <b className="text-ink">every unit</b> and signed
-                out of the dashboard straight away.
+                {admin.full_name} is removed from <b className="text-ink">every unit</b>, signed out
+                of the dashboard straight away, and can no longer sign in.
               </li>
             ) : (
               <li>
@@ -105,7 +116,8 @@ export function RemoveBuAdminDialog({
                 {pickedNames.join(', ')} straight away.
               </li>
             )}
-            <li>Their account and history are kept — only the unit assignments are removed.</li>
+            {/* With no unit left the account is closed and sign-in turned off (contract 1.17). */}
+            <li>Their history is kept.</li>
             <li>Recorded in the audit log.</li>
           </ul>
         )}

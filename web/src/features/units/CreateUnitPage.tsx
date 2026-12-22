@@ -49,7 +49,13 @@ export function CreateUnitPage() {
         body: toCreateUnitBody(values),
         idempotencyKey,
       })
-      navigate(`/locations?unit=${unit.bu_id}`, { state: { createdUnit: unit.name } })
+      const inviteNotSent =
+        unit.invite_email_sent === false && values.admin_mode === 'invite'
+          ? values.invite_email.trim()
+          : undefined
+      navigate(`/locations?unit=${unit.bu_id}`, {
+        state: { createdUnit: unit.name, inviteNotSent },
+      })
     } catch (err) {
       if (!(err instanceof ApiError)) return setFormError(errorMessage(err))
       const { problem } = err

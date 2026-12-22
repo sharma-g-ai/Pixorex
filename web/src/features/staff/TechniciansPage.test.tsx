@@ -153,7 +153,7 @@ describe('TechniciansPage actions', () => {
   })
 
   it('GIVEN an email and both units ticked WHEN sent THEN contract 1.8 gets a technician invite for both', async () => {
-    createInvite.mockResolvedValue({})
+    createInvite.mockResolvedValue({ email_sent: true })
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: '+ Invite technician' }))
     fireEvent.change(dialog().getByLabelText('Work email'), { target: { value: 'c.wu@ppg.com' } })
@@ -167,6 +167,21 @@ describe('TechniciansPage actions', () => {
     })
   })
 
+  it('GIVEN the mail server refuses the invite WHEN sent THEN an alert says it was not emailed', async () => {
+    createInvite.mockResolvedValue({ email_sent: false })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '+ Invite technician' }))
+    fireEvent.change(dialog().getByLabelText('Work email'), { target: { value: 'c.wu@ppg.com' } })
+    fireEvent.click(dialog().getByRole('button', { name: 'Send invite' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'The invite for c.wu@ppg.com is saved, but the email could not be sent. Check the address, then use Resend.',
+    )
+    expect(screen.queryByText(/Invite sent to/)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('GIVEN a removed technician WHEN Send new invite THEN the dialog opens with their email', () => {
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Send new invite' }))
@@ -174,11 +189,21 @@ describe('TechniciansPage actions', () => {
   })
 
   it('GIVEN a pending invite WHEN Resend THEN contract 1.10 is called for it', async () => {
-    resend.mockResolvedValue({})
+    resend.mockResolvedValue({ email_sent: true })
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Resend invite to n.kim@ppg.com' }))
     await waitFor(() => expect(resend).toHaveBeenCalledWith('inv-1'))
     expect(await screen.findByText('Invite sent again to n.kim@ppg.com.')).toBeInTheDocument()
+  })
+
+  it('GIVEN Resend WHEN the email is refused again THEN an alert says it was not emailed', async () => {
+    resend.mockResolvedValue({ email_sent: false })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Resend invite to n.kim@ppg.com' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The invite for n.kim@ppg.com is saved, but the email could not be sent.',
+    )
+    expect(screen.queryByText(/Invite sent again/)).toBeNull()
   })
 
   it('GIVEN a pending invite WHEN cancelled THEN contract 1.11 is called and no banner is shown (it leaves the list)', async () => {

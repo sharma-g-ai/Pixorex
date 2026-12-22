@@ -176,6 +176,38 @@ describe('A unit with no place yet', () => {
     expect(calls.addNodes).not.toHaveBeenCalled()
   })
 
+  it('GIVEN a new unit whose invite email was refused THEN an alert names the address', () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: '/locations',
+            search: '?unit=p04',
+            state: { createdUnit: 'Plant 04', inviteNotSent: 'd.okafor@ppg.com' },
+          },
+        ]}
+      >
+        <LocationsPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "The invite for d.okafor@ppg.com is saved, but the email could not be sent. Check the address, then use Resend. Resend is on the unit's page.",
+    )
+  })
+
+  it('GIVEN a new unit whose invite went out THEN no alert', () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/locations', search: '?unit=p04', state: { createdUnit: 'Plant 04' } },
+        ]}
+      >
+        <LocationsPage />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('GIVEN the unit list arrives after the page THEN the facility still shows its name', () => {
     setup = empty
     unitList = []

@@ -289,7 +289,7 @@ paths:
               - bu_ids
       responses:
         '201':
-          description: Invite rows created; email sent by the outbox worker
+          description: Invite rows created; the email is sent before this answer
           content:
             application/json:
               schema:
@@ -301,9 +301,14 @@ paths:
                       $ref: ./common.yaml#/components/schemas/Uuid
                   expires_at:
                     $ref: ./common.yaml#/components/schemas/Timestamp
+                  email_sent:
+                    type: boolean
+                    description: False when the email could not be sent. The invite is saved;
+                      the admin is told and can use resend.
                 required:
                 - invite_ids
                 - expires_at
+                - email_sent
         '400':
           $ref: ./common.yaml#/components/responses/BadRequest
         '401':
@@ -393,8 +398,13 @@ paths:
                 properties:
                   expires_at:
                     $ref: ./common.yaml#/components/schemas/Timestamp
+                  email_sent:
+                    type: boolean
+                    description: False when the email could not be sent. The invite is saved;
+                      the admin is told and can use resend.
                 required:
                 - expires_at
+                - email_sent
         '401':
           $ref: ./common.yaml#/components/responses/Unauthorized
         '403':
@@ -536,7 +546,17 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/BusinessUnit'
+                allOf:
+                - $ref: '#/components/schemas/BusinessUnit'
+                - type: object
+                  properties:
+                    invite_email_sent:
+                      type:
+                      - boolean
+                      - 'null'
+                      description: Whether the invite email went out; null when no invite was sent.
+                  required:
+                  - invite_email_sent
         '400':
           $ref: ./common.yaml#/components/responses/BadRequest
         '401':
@@ -708,8 +728,20 @@ paths:
               required:
               - bu_ids
       responses:
-        '204':
+        '200':
           description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite_email_sent:
+                    type:
+                    - boolean
+                    - 'null'
+                    description: Whether the invite email went out; null when no invite was sent.
+                required:
+                - invite_email_sent
         '400':
           $ref: ./common.yaml#/components/responses/BadRequest
         '401':

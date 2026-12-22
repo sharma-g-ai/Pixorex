@@ -3,13 +3,19 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
+from fastapi import APIRouter, Header, Request, Response
 
 from app.auth.context import SignedIn
 from app.core.paging import Cursor, Limit
 from app.services import business_units, idempotency, mail
 
 router = APIRouter(tags=["Business units"])
+
+
+class CreatedUnit(business_units.BusinessUnit):
+    """Contract 1.13: the unit, and whether its BU Admin's invite email went out."""
+
+    invite_email_sent: bool | None
 
 
 @router.get("/business-units", operation_id="listBusinessUnits")
@@ -25,27 +31,24 @@ async def list_units(
     "/business-units",
     operation_id="createBusinessUnit",
     status_code=201,
-    response_model=business_units.BusinessUnit,
+    response_model=CreatedUnit,
 )
 async def create_unit(
     body: business_units.NewUnit,
     session: SignedIn,
     request: Request,
-    background: BackgroundTasks,
     idempotency_key: Annotated[UUID, Header()],
 ) -> Response:
     async def run() -> Response:
         unit, mail_to = await business_units.create(session, body)
+        sent = None
         if mail_to:  # sent once: a repeated request returns the stored answer, no new email
             email, token = mail_to
-            background.add_task(
-                mail.send_invite,
-                request.app.state.settings,
-                to=email,
-                token=token,
-                role="bu_admin",
+            sent = await mail.send_invite(
+                request.app.state.settings, to=email, token=token, role="bu_admin"
             )
-        return idempotency.json_response(unit, 201)
+        created = CreatedUnit(**unit.model_dump(), invite_email_sent=sent)
+        return idempotency.json_response(created, 201)
 
     return await idempotency.once(session, request, idempotency_key, run)
 

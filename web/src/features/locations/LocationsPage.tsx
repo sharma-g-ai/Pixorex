@@ -10,6 +10,7 @@ import { SelectField } from '../../components/SelectField'
 import { LocationTreeView } from './LocationTreeView'
 import { PublishDialog } from './PublishDialog'
 import { toFix, treeRows } from './locationTree'
+import { inviteNotice } from '../invites/inviteNotice'
 
 /**
  * EA-02 Locations setup for one unit (contracts 2.1–2.8), on one screen: kinds and places
@@ -18,7 +19,10 @@ import { toFix, treeRows } from './locationTree'
 export function LocationsPage() {
   const units = useBusinessUnits()
   const [params, setParams] = useSearchParams()
-  const created = (useLocation().state as { createdUnit?: string } | null)?.createdUnit
+  const state = useLocation().state as { createdUnit?: string; inviteNotSent?: string } | null
+  const created = state?.createdUnit
+  // The unit was created, but its BU Admin's invite email did not go out (contract 1.13).
+  const notSent = state?.inviteNotSent
   const list = units.data ?? []
   const buId = params.get('unit') ?? list[0]?.bu_id
 
@@ -44,6 +48,11 @@ export function LocationsPage() {
         {units.isPending && <Card>Loading units…</Card>}
         {units.data && list.length === 0 && (
           <Card title="No business units yet">Create a unit on the Overview page first.</Card>
+        )}
+        {notSent && (
+          <Alert tone="danger" role="alert">
+            {inviteNotice(notSent, false).text} Resend is on the unit's page.
+          </Alert>
         )}
         {buId && (
           <UnitLocations

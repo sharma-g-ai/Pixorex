@@ -31,7 +31,7 @@ vi.mock('../../api/businessUnits', async (importOriginal) => ({
   }),
 }))
 const invites = vi.hoisted(() => ({ list: [] as object[] }))
-const resend = vi.hoisted(() => vi.fn(() => Promise.resolve({})))
+const resend = vi.hoisted(() => vi.fn(() => Promise.resolve({ email_sent: true })))
 vi.mock('../../api/invites', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useInvites: () => ({ data: invites.list, isPending: false, isError: false }),

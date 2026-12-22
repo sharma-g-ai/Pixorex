@@ -13,6 +13,7 @@ import { EditUnitsDialog } from './EditUnitsDialog'
 import { InviteBuAdminDialog } from './InviteBuAdminDialog'
 import { RemoveBuAdminDialog } from './RemoveBuAdminDialog'
 import { editOptions, inviteOptions, removeOptions } from './unitOptions'
+import { inviteNotice } from '../invites/inviteNotice'
 
 type Open =
   | { dialog: 'invite' }
@@ -31,10 +32,6 @@ export function BuAdminsPage() {
 
   const unitList = units.data ?? []
   const buAdminInvites = (invites.data ?? []).filter((i) => i.role === 'bu_admin')
-  const done = (text: string) => {
-    setOpen(null)
-    setNotice({ text })
-  }
 
   return (
     <>
@@ -82,7 +79,10 @@ export function BuAdminsPage() {
         <InviteBuAdminDialog
           options={inviteOptions(unitList, buAdminInvites)}
           onClose={() => setOpen(null)}
-          onSent={(email) => done(`Invite sent to ${email}. The link is valid for 24 hours.`)}
+          onSent={(email, sent) => {
+            setOpen(null)
+            setNotice(inviteNotice(email, sent))
+          }}
         />
       )}
       {open?.dialog === 'edit' && (
@@ -100,7 +100,10 @@ export function BuAdminsPage() {
           admin={open.admin}
           options={removeOptions(open.admin, unitList)}
           onClose={() => setOpen(null)}
-          onRemoved={() => setOpen(null)}
+          onRemoved={(notice) => {
+            setOpen(null)
+            if (notice.error) setNotice(notice) // only a replacement invite that wasn't emailed
+          }}
         />
       )}
     </>

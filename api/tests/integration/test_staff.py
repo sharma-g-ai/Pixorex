@@ -162,7 +162,8 @@ def test_removing_from_every_unit_removes_the_account_and_can_invite_a_replaceme
         ERIN,
         json={"bu_ids": [unit], "replacement_invite_email": replacement},
     )
-    assert removed.status_code == 204, removed.text
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"invite_email_sent": True}
     assert _unit(api, unit)["bu_admin"] is None
     assert api.sent[-1]["to"] == replacement
     pending = owner_sql("SELECT email FROM invite WHERE bu_id = %s AND status = 'pending'", (unit,))
@@ -173,6 +174,27 @@ def test_removing_from_every_unit_removes_the_account_and_can_invite_a_replaceme
     )
     assert sessions[0][0] == 0
     assert admin in api.keycloak.disabled  # Keycloak login disabled (docs/keycloak.md §6.11)
+
+
+def test_removing_says_whether_the_replacement_invite_was_emailed(api: Api, owner_sql: Any) -> None:
+    # GIVEN a BU Admin, WHEN they are removed with no replacement THEN no invite and null
+    admin, unit = _new_admin(api)
+    plain = api.post(f"/bu-admins/{admin}/remove", ERIN, json={"bu_ids": [unit]})
+    assert plain.status_code == 200, plain.text
+    assert plain.json() == {"invite_email_sent": None}
+
+    # WHEN the replacement's email is refused THEN the answer says so and the invite is kept
+    admin, unit = _new_admin(api)
+    bounce = f"bounce-{uuid.uuid4().hex[:6]}@example.com"
+    refused = api.post(
+        f"/bu-admins/{admin}/remove",
+        ERIN,
+        json={"bu_ids": [unit], "replacement_invite_email": bounce},
+    )
+    assert refused.status_code == 200, refused.text
+    assert refused.json() == {"invite_email_sent": False}
+    pending = owner_sql("SELECT email FROM invite WHERE bu_id = %s AND status = 'pending'", (unit,))
+    assert bounce in [p[0] for p in pending]
 
 
 def test_remove_rules(api: Api) -> None:

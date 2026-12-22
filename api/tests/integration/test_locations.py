@@ -243,6 +243,38 @@ def test_moving_only_to_a_parent_at_the_same_level(api: Api) -> None:
     )
 
 
+def test_the_top_location_can_be_renamed_but_not_deleted_or_moved(api: Api) -> None:
+    # GIVEN a tree Dayton > Hall A > Paint > Bin 1, and a second hall to move into
+    unit = _unit(api)
+    setup = _named_tree(api, unit)
+    top = _node(setup, "Dayton")
+    hall = _node(setup, "Hall A")
+
+    # WHEN the top location is deleted straight through the API THEN it is refused
+    _problem(api.call("DELETE", f"/location-nodes/{top['node_id']}", ERIN), 400, "validation")
+    # AND nothing in the tree is gone
+    assert [n["name"] for n in _setup(api, unit)["nodes"]] == [n["name"] for n in setup["nodes"]]
+
+    # WHEN it is moved THEN that is refused too
+    _problem(
+        api.call(
+            "PATCH", f"/location-nodes/{top['node_id']}", ERIN, json={"parent_id": hall["node_id"]}
+        ),
+        400,
+        "wrong-level",
+    )
+
+    # WHEN it is renamed THEN that works
+    renamed = api.call(
+        "PATCH", f"/location-nodes/{top['node_id']}", ERIN, json={"name": "Dayton Works"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Dayton Works"
+
+    # AND a place below the top can still be deleted
+    assert api.call("DELETE", f"/location-nodes/{hall['node_id']}", ERIN).status_code == 204
+
+
 def test_check_publish_freeze_and_published_tree(api: Api, owner_sql: Any) -> None:
     unit = _unit(api)
     setup = _named_tree(api, unit)

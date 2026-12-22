@@ -299,6 +299,13 @@ paths:
       responses:
         '204':
           description: Deleted
+        '400':
+          description: 'The top location (the facility) can only be renamed. Problem types:
+            /problems/validation.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: ./common.yaml#/components/schemas/Problem
         '401':
           $ref: ./common.yaml#/components/responses/Unauthorized
         '403':

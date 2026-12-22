@@ -1,5 +1,6 @@
 import { errorMessage } from '../../api/client'
 import { useCancelInvite, useResendInvite, type Invite } from '../../api/invites'
+import { inviteNotice } from './inviteNotice'
 
 export interface Notice {
   text: string
@@ -7,8 +8,9 @@ export interface Notice {
 }
 
 /**
- * Resend and cancel for invite rows. Resending says so (an email went out, which the page does
- * not show); cancelling says nothing, as the invite leaves the list. Errors are always shown.
+ * Resend and cancel for invite rows. Resending says whether the email went out (the page does
+ * not show it otherwise); cancelling says nothing, as the invite leaves the list. Errors are
+ * always shown.
  */
 export function useInviteActions(onNotice: (notice: Notice) => void) {
   const resend = useResendInvite()
@@ -24,7 +26,10 @@ export function useInviteActions(onNotice: (notice: Notice) => void) {
   return {
     busy: resend.isPending || cancel.isPending,
     resend: (invite: Invite) =>
-      void run(resend.mutateAsync(invite.invite_id), `Invite sent again to ${invite.email}.`),
+      void resend
+        .mutateAsync(invite.invite_id)
+        .then((result) => onNotice(inviteNotice(invite.email, result.email_sent, true)))
+        .catch((err: unknown) => onNotice({ text: errorMessage(err), error: true })),
     cancel: (invite: Invite) => void run(cancel.mutateAsync(invite.invite_id)),
   }
 }

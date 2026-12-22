@@ -13,6 +13,7 @@ import { inviteOptions } from '../buAdmins/unitOptions'
 import { inviteStatus } from '../invites/inviteStatus'
 import { useInviteActions, type Notice } from '../invites/useInviteActions'
 import { vacantUnits, type VacantUnit } from './vacantUnits'
+import { inviteNotice } from '../invites/inviteNotice'
 
 /** "Units without a BU Admin" from the Overview's "Needs you" (canvas EA, contracts 1.9–1.12). */
 export function VacantUnitsPage() {
@@ -68,9 +69,9 @@ export function VacantUnitsPage() {
           options={inviteOptions(units.data ?? [], pending)}
           initialUnitIds={[inviting]}
           onClose={() => setInviting(null)}
-          onSent={(email) => {
+          onSent={(email, sent) => {
             setInviting(null)
-            setNotice({ text: `Invite sent to ${email}. The link works for 24 hours.` })
+            setNotice(inviteNotice(email, sent))
           }}
         />
       )}

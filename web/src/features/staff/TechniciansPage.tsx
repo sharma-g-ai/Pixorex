@@ -13,6 +13,7 @@ import { InviteTechnicianDialog } from './InviteTechnicianDialog'
 import { RemoveTechnicianDialog } from './RemoveTechnicianDialog'
 import { splitTechnicians, technicianStatus } from './staffStatus'
 import { TechniciansTable } from './TechniciansTable'
+import { inviteNotice } from '../invites/inviteNotice'
 
 type Open =
   { dialog: 'invite'; email?: string } | { dialog: 'remove'; technician: Technician } | null
@@ -93,9 +94,9 @@ function TechniciansOfUnit({
           currentBuId={buId}
           email={open.email}
           onClose={() => setOpen(null)}
-          onSent={(email) => {
+          onSent={(email, sent) => {
             setOpen(null)
-            setNotice({ text: `Invite sent to ${email}. The link is valid for 24 hours.` })
+            setNotice(inviteNotice(email, sent))
           }}
         />
       )}

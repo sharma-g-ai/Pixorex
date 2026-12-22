@@ -1,7 +1,7 @@
 import { dayLabel } from '../lib/time'
 import type { DayRange } from './ColumnFilter'
 
-/** "Schema: pump label, motor nameplate" or "Captured by: 3 selected". */
+/** "Equipment type: pump label, motor nameplate" or "Captured by: 3 selected". */
 export function listChip(name: string, labels: string[]): string {
   return `${name}: ${labels.length <= 2 ? labels.join(', ') : `${labels.length} selected`}`
 }

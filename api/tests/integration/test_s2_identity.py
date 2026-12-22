@@ -334,6 +334,65 @@ def test_accepting_takes_the_same_persons_other_invites(api: Api, owner_sql: Any
     assert rows[0] == (first, True)  # D-09: the oldest invite's unit is primary
 
 
+def test_the_answer_says_whether_the_invite_email_went_out(api: Api, owner_sql: Any) -> None:
+    # GIVEN a BU Admin inviting technicians
+    # WHEN the email goes out THEN email_sent is true
+    good = api.post(
+        "/invites",
+        BO,
+        json={
+            "role": "field_technician",
+            "email": f"{uuid.uuid4().hex[:6]}@example.com",
+            "bu_ids": [P04],
+        },
+        headers=_key(),
+    )
+    assert good.status_code == 201, good.text
+    assert good.json()["email_sent"] is True
+
+    # WHEN the mail server refuses it THEN the invite is still saved and email_sent is false
+    bounce = f"bounce-{uuid.uuid4().hex[:6]}@example.com"
+    key = _key()
+    body = {"role": "field_technician", "email": bounce, "bu_ids": [P04]}
+    refused = api.post("/invites", BO, json=body, headers=key)
+    assert refused.status_code == 201, refused.text
+    assert refused.json()["email_sent"] is False
+    invite_id = refused.json()["invite_ids"][0]
+    status = owner_sql("SELECT status FROM invite WHERE id = %s", (invite_id,))
+    assert status[0][0] == "pending"
+    # AND the same request again gives the same answer
+    again = api.post("/invites", BO, json=body, headers=key)
+    assert again.json() == refused.json()
+
+    # WHEN it is resent and still refused THEN resend says so too
+    resent = api.post(f"/invites/{invite_id}/resend", BO)
+    assert resent.status_code == 200, resent.text
+    assert resent.json()["email_sent"] is False
+    resent_ok = api.post(f"/invites/{good.json()['invite_ids'][0]}/resend", BO)
+    assert resent_ok.json()["email_sent"] is True
+
+
+def test_creating_a_unit_says_whether_the_bu_admin_invite_went_out(api: Api) -> None:
+    def create(bu_admin: dict[str, str]) -> Any:
+        body = {
+            "name": f"Plant {uuid.uuid4().hex[:6]}",
+            "facility_name": "Akron",
+            "bu_admin": bu_admin,
+        }
+        made = api.post("/business-units", ERIN, json=body, headers=_key())
+        assert made.status_code == 201, made.text
+        return made.json()
+
+    sent = create({"invite_email": f"{uuid.uuid4().hex[:6]}@example.com"})
+    assert sent["invite_email_sent"] is True
+    refused = create({"invite_email": f"bounce-{uuid.uuid4().hex[:6]}@example.com"})
+    assert refused["invite_email_sent"] is False
+    assert refused["bu_id"]  # the unit is created all the same
+    admins = api.get("/bu-admins?limit=100", ERIN).json()["items"]
+    admin = next(a["user_id"] for a in admins if a["status"] == "active")
+    assert create({"user_id": admin})["invite_email_sent"] is None  # no invite, no email
+
+
 def test_tenants_never_see_each_others_invites(api: Api) -> None:
     other = api.get("/invites", token=make_token(B_EA, tenant_id=B_TENANT)).json()["items"]
     assert all(i["email"].endswith("@demo-b.local") for i in other)

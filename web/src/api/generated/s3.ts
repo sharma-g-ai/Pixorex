@@ -979,6 +979,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The top location (the facility) can only be renamed. Problem types: /problems/validation. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

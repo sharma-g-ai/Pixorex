@@ -92,6 +92,16 @@ describe('Scans for a BU Admin (contract 3.18)', () => {
     expect(screen.getByText('Captured by: J. Martinez')).toBeInTheDocument()
   })
 
+  it('GIVEN an equipment type ticked THEN the column, filter and chip all say Equipment type', () => {
+    page('bu_admin')
+    expect(screen.getByRole('columnheader', { name: /Equipment type/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Schema/)).toBeNull()
+    filterBy('Equipment type')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Paint can' }))
+    expect(asked).toHaveBeenLastCalledWith(expect.objectContaining({ equipment_type_id: ['t1'] }))
+    expect(screen.getByText('Equipment type: Paint can')).toBeInTheDocument()
+  })
+
   it('GIVEN the Status chip removed THEN every status is listed, also scans not submitted', () => {
     items = [{ ...scan, review_status: null, equipment_type_name: null, edited_by_name: null }]
     page('bu_admin')

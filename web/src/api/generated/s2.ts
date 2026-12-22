@@ -748,7 +748,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Invite rows created; email sent by the outbox worker */
+            /** @description Invite rows created; the email is sent before this answer */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -757,6 +757,8 @@ export interface operations {
                     "application/json": {
                         invite_ids: components["schemas"]["Uuid"][];
                         expires_at: components["schemas"]["Timestamp"];
+                        /** @description False when the email could not be sent. The invite is saved; the admin is told and can use resend. */
+                        email_sent: boolean;
                     };
                 };
             };
@@ -793,6 +795,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         expires_at: components["schemas"]["Timestamp"];
+                        /** @description False when the email could not be sent. The invite is saved; the admin is told and can use resend. */
+                        email_sent: boolean;
                     };
                 };
             };
@@ -904,7 +908,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BusinessUnit"];
+                    "application/json": components["schemas"]["BusinessUnit"] & {
+                        /** @description Whether the invite email went out; null when no invite was sent. */
+                        invite_email_sent: boolean | null;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1037,11 +1044,16 @@ export interface operations {
         };
         responses: {
             /** @description Removed */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /** @description Whether the invite email went out; null when no invite was sent. */
+                        invite_email_sent: boolean | null;
+                    };
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

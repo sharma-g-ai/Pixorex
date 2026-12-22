@@ -51,7 +51,7 @@ vi.mock('../../api/invites', async (importOriginal) => ({
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-05T12:00:00Z'))
-  resend.mockReset().mockResolvedValue({})
+  resend.mockReset().mockResolvedValue({ email_sent: true })
   units = [unit('04', 'rk', 23), unit('11', null, 9), unit('12', null, 30)]
   invites = [
     invite('old', '11', 'expired', '2026-10-01T09:00:00Z', '2026-10-02T09:00:00Z'),

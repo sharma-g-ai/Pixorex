@@ -92,7 +92,7 @@ describe('BuAdminsPage', () => {
   })
 
   it('GIVEN the invite dialog THEN units already run are disabled and a vacant unit can be invited into', async () => {
-    createInvite.mockResolvedValue({})
+    createInvite.mockResolvedValue({ email_sent: true })
     fireEvent.click(screen.getByRole('button', { name: '+ Invite BU Admin' }))
 
     expect(dialog().getByRole('checkbox', { name: /Plant 04/ })).toBeDisabled()
@@ -132,12 +132,18 @@ describe('BuAdminsPage', () => {
   })
 
   it('GIVEN Remove for one unit with a replacement THEN contract 1.17 gets that unit and the email', async () => {
-    removeAdmin.mockResolvedValue(undefined)
+    removeAdmin.mockResolvedValue({ invite_email_sent: true })
     fireEvent.click(screen.getByRole('button', { name: 'Remove R. Kowalski' }))
     expect(dialog().getByRole('button', { name: 'Remove from all units' })).toBeInTheDocument()
+    // Every unit ticked: the account is closed, so the pop-up never says it is kept.
+    expect(dialog().getByText(/can no longer sign in/)).toBeInTheDocument()
+    expect(dialog().queryByText(/account/i)).toBeNull()
+    expect(dialog().getByText('Their history is kept.')).toBeInTheDocument()
 
     fireEvent.click(dialog().getByRole('checkbox', { name: /Plant 05/ }))
     expect(dialog().getByText(/stays BU Admin for/)).toBeInTheDocument()
+    expect(dialog().queryByText(/can no longer sign in/)).toBeNull()
+    expect(dialog().getByText('Their history is kept.')).toBeInTheDocument()
     fireEvent.click(dialog().getByLabelText(/Invite a new BU Admin now/))
     fireEvent.change(dialog().getByLabelText('Email'), { target: { value: 'p.rao@ppg.com' } })
     fireEvent.click(dialog().getByRole('button', { name: 'Remove from Plant 04' }))
@@ -150,6 +156,21 @@ describe('BuAdminsPage', () => {
       buIds: ['p04'],
       replacementEmail: 'p.rao@ppg.com',
     })
+  })
+
+  it('GIVEN Remove with a replacement WHEN its invite email is refused THEN an alert says so', async () => {
+    removeAdmin.mockResolvedValue({ invite_email_sent: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove R. Kowalski' }))
+    fireEvent.click(dialog().getByRole('checkbox', { name: /Plant 05/ }))
+    fireEvent.click(dialog().getByLabelText(/Invite a new BU Admin now/))
+    fireEvent.change(dialog().getByLabelText('Email'), { target: { value: 'p.rao@ppg.com' } })
+    fireEvent.click(dialog().getByRole('button', { name: 'Remove from Plant 04' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('R. Kowalski was removed from Plant 04.')
+    expect(alert).toHaveTextContent(
+      'The invite for p.rao@ppg.com is saved, but the email could not be sent.',
+    )
   })
 })
 

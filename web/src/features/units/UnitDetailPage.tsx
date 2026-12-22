@@ -21,6 +21,7 @@ import { useInviteActions, type Notice } from '../invites/useInviteActions'
 import { dateTime, waitedFor } from '../../lib/time'
 import { technicianCount } from './unitSummary'
 import { latestAdminInvite } from './vacantUnits'
+import { inviteNotice } from '../invites/inviteNotice'
 
 /** One unit seen by the EA: its BU Admin, numbers and activity (canvas EA 25–28, 67). */
 export function UnitDetailPage() {
@@ -209,7 +210,10 @@ function AdminCard({ unit, units, onDone }: AdminCardProps) {
           options={inviteOptions(units, buAdminInvites)}
           initialUnitIds={[unit.bu_id]}
           onClose={() => setOpen(null)}
-          onSent={(email) => done(`Invite sent to ${email}. The link works for 24 hours.`)}
+          onSent={(email, sent) => {
+            setOpen(null)
+            onDone(inviteNotice(email, sent))
+          }}
         />
       )}
       {admin && open === 'edit' && (
@@ -226,7 +230,10 @@ function AdminCard({ unit, units, onDone }: AdminCardProps) {
           admin={admin}
           options={removeOptions(admin, units)}
           onClose={() => setOpen(null)}
-          onRemoved={done}
+          onRemoved={(notice) => {
+            setOpen(null)
+            onDone(notice)
+          }}
         />
       )}
     </Card>

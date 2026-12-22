@@ -43,6 +43,8 @@ class Accepted(BaseModel):
 class Created(BaseModel):
     invite_ids: list[UUID]
     expires_at: datetime
+    # Whether the invite email went out; the router sets it after sending (contract 1.8).
+    email_sent: bool
 
 
 class Invite(BaseModel):
@@ -243,7 +245,8 @@ async def create(session: Session, body: NewInvite) -> tuple[Created, str]:
             object_type="invite",
             object_id=ids[-1],
         )
-    return Created(invite_ids=ids, expires_at=expires), token
+    # Not sent yet: the router sends the email after this and sets email_sent (contract 1.8).
+    return Created(invite_ids=ids, expires_at=expires, email_sent=False), token
 
 
 async def list_page(
