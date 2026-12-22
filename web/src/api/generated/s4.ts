@@ -145,7 +145,7 @@ export interface paths {
          * How many submitted scans there are of each value of a type's count field
          * @description Contract ref 3.29 in the API Contracts doc.
          *
-         *     One type of one unit at a time: its submitted scans, grouped by the current value of its count field (is_primary_key), the biggest count first. Values match ignoring case and spaces; for a number field 17 and 17.0 are the same too. Scans not submitted, closed or discarded are never counted.
+         *     One type of one unit at a time: its submitted scans, grouped by the current value of its count field (is_primary_key), the biggest count first unless sort says otherwise. Values match ignoring case and spaces; for a number field 17 and 17.0 are the same too. Scans not submitted, closed or discarded are never counted.
          */
         get: operations["getInventory"];
         put?: never;
@@ -936,6 +936,8 @@ export interface operations {
                 to?: components["parameters"]["ToDay"];
                 /** @description Only values that contain this, or whose shown columns do on any of their scans. */
                 q?: string;
+                /** @description The order of the values: by count, by the latest scan of each, or by the value itself (ignoring case and spaces), either way. Ties go by the value. A cursor only works with the sort it was made for. */
+                sort?: "count_desc" | "count_asc" | "last_scanned_desc" | "last_scanned_asc" | "value_asc" | "value_desc";
                 /** @description Opaque cursor from the previous page's next_cursor. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];

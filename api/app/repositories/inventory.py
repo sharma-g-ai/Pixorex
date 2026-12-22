@@ -100,6 +100,36 @@ def _scans(
     return sql, params
 
 
+# How each sort orders the groups, and which come after a cursor (key, value_key). The value
+# key breaks ties, so a page never repeats or skips a group.
+SORTS: dict[str, tuple[str, str, str]] = {
+    # sort: (ORDER BY, rows after the cursor, the cursor key's SQL type)
+    "count_desc": ("n DESC, value_key", "n < %(k)s OR (n = %(k)s AND value_key > %(key)s)", "int"),
+    "count_asc": ("n, value_key", "n > %(k)s OR (n = %(k)s AND value_key > %(key)s)", "int"),
+    "last_scanned_desc": (
+        "last_scanned_at DESC, value_key",
+        "last_scanned_at < %(k)s OR (last_scanned_at = %(k)s AND value_key > %(key)s)",
+        "timestamptz",
+    ),
+    "last_scanned_asc": (
+        "last_scanned_at, value_key",
+        "last_scanned_at > %(k)s OR (last_scanned_at = %(k)s AND value_key > %(key)s)",
+        "timestamptz",
+    ),
+    "value_asc": ("value_key", "value_key > %(key)s", "text"),
+    "value_desc": ("value_key DESC", "value_key < %(key)s", "text"),
+}
+
+
+def sort_key(sort: str, row: dict[str, Any]) -> Any:
+    """The value a cursor keeps for a row under this sort."""
+    if sort.startswith("count"):
+        return row["n"]
+    if sort.startswith("last_scanned"):
+        return row["last_scanned_at"].isoformat()
+    return row["value_key"]
+
+
 async def groups(
     conn: Conn,
     kind: dict[str, Any],
@@ -110,10 +140,11 @@ async def groups(
     since: date | None,
     until: date | None,
     q: str | None,
-    after: tuple[int, str] | None,
+    sort: str,
+    after: tuple[str, str] | None,
     limit: int,
 ) -> tuple[int, int, list[dict[str, Any]]]:
-    """(values found, scans found, one page of values), the biggest count first. The other
+    """(values found, scans found, one page of values) in the sort's order. The other
     fields come from the latest scan that has each; varies marks the ones its scans disagree on."""
     scans, params = _scans(kind, bu_id, place=place, since=since, until=until)
     differs, latest = [], []
@@ -135,10 +166,11 @@ async def groups(
             for i in range(len(columns))
         ]
         having = f" HAVING bool_or({' OR '.join(found)})"
+    order, later, kind_of_key = SORTS[sort]
     page = "true"
     if after:
-        params |= {"after_n": after[0], "after_key": after[1]}
-        page = "(n < %(after_n)s OR (n = %(after_n)s AND value_key > %(after_key)s))"
+        params |= {"k": after[0], "key": after[1]}
+        page = "(" + later.replace("%(k)s", f"%(k)s::{kind_of_key}") + ")"
     params["limit"] = limit + 1
     cur = await conn.execute(
         f"WITH v AS ({scans}), g AS (SELECT value_key, count(*) AS n,"
@@ -146,13 +178,13 @@ async def groups(
         " array_agg(DISTINCT written) AS spellings, max(captured_at) AS last_scanned_at,"
         f" jsonb_build_object({', '.join(latest)}) AS latest,"
         f" {varies} AS varies FROM v GROUP BY value_key{having}),"
-        f" p AS (SELECT * FROM g WHERE {page} ORDER BY n DESC, value_key LIMIT %(limit)s)"
+        f" p AS (SELECT * FROM g WHERE {page} ORDER BY {order} LIMIT %(limit)s)"
         " SELECT t.values_total, t.scans_total, p.*,"
         " (SELECT jsonb_agg(jsonb_build_object('location_path', w.place, 'count', w.n)"
         "    ORDER BY w.n DESC, w.place) FROM (SELECT v.place, count(*) AS n FROM v"
         "    WHERE v.value_key = p.value_key GROUP BY v.place) w) AS places"
         " FROM (SELECT count(*) AS values_total, coalesce(sum(n), 0)::int AS scans_total FROM g) t"
-        " LEFT JOIN p ON true ORDER BY p.n DESC, p.value_key",
+        f" LEFT JOIN p ON true ORDER BY {_prefixed(order)}",
         params,
     )
     rows = await cur.fetchall()
@@ -162,6 +194,11 @@ async def groups(
         rows[0]["scans_total"],
         [r for r in rows if r["value_key"] is not None],
     )
+
+
+def _prefixed(order: str) -> str:
+    """The same order on the page's columns (p.n, p.value_key ...)."""
+    return ", ".join(f"p.{part.strip()}" for part in order.split(","))
 
 
 async def not_submitted(

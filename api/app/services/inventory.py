@@ -121,7 +121,14 @@ async def _place(session: Session, bu_id: UUID, node_id: UUID | None) -> str | N
 
 
 async def counts(
-    session: Session, bu_id: UUID, view: View, *, q: str | None, cursor: str | None, limit: int
+    session: Session,
+    bu_id: UUID,
+    view: View,
+    *,
+    q: str | None,
+    sort: str = "count_desc",
+    cursor: str | None,
+    limit: int,
 ) -> Inventory:
     types = await _unit_types(session, bu_id, view)
     kind = _picked(types, view.equipment_type_id)
@@ -140,9 +147,7 @@ async def counts(
         )
     columns = await repo.detail_fields(session.conn, kind["version_id"])
     keys = [c["field_key"] for c in columns]
-    after = decode_cursor(cursor, 2)
-    if after and not after[0].isdecimal():
-        raise ProblemError(400, "bad-request", "The cursor is not valid.")
+    after = _after(cursor, sort)
     values_total, scans_total, rows = await repo.groups(
         session.conn,
         kind,
@@ -152,7 +157,8 @@ async def counts(
         since=view.since,
         until=view.until,
         q=(q or "").strip() or None,
-        after=(int(after[0]), after[1]) if after else None,
+        sort=sort,
+        after=after,
         limit=limit,
     )
     more = len(rows) > limit
@@ -179,9 +185,31 @@ async def counts(
             for r in rows
         ],
         page=PageInfo(
-            next_cursor=encode_cursor(rows[-1]["n"], rows[-1]["value_key"]) if more else None
+            next_cursor=encode_cursor(sort, repo.sort_key(sort, rows[-1]), rows[-1]["value_key"])
+            if more
+            else None
         ),
     )
+
+
+def _after(cursor: str | None, sort: str) -> tuple[str, str] | None:
+    """The cursor's (key, value key). It must come from a page of the same sort, and its key
+    must be what that sort keeps: a whole number, a time, or a value."""
+    parts = decode_cursor(cursor, 3)
+    if parts is None:
+        return None
+    made_for, key, value_key = parts
+    ok = made_for == sort
+    if ok and sort.startswith("count"):
+        ok = key.isdecimal()
+    elif ok and sort.startswith("last_scanned"):
+        try:
+            datetime.fromisoformat(key)
+        except ValueError:
+            ok = False
+    if not ok:
+        raise ProblemError(400, "bad-request", "The cursor is not valid.")
+    return key, value_key
 
 
 async def scans(

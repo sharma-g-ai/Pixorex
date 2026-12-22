@@ -373,6 +373,43 @@ export function SortToggle({ label, direction, onToggle }: SortToggleProps) {
   )
 }
 
+interface ColumnSortProps {
+  /** The column's name, for screen readers. */
+  label: string
+  /** This column's direction when the list is sorted by it; null when another column sorts. */
+  direction: 'asc' | 'desc' | null
+  /** What each direction means here, e.g. { asc: 'fewest first', desc: 'most first' }. */
+  words: { asc: string; desc: string }
+  /** The direction a first click picks. */
+  first: 'asc' | 'desc'
+  onSort: (direction: 'asc' | 'desc') => void
+}
+
+/**
+ * The sort arrow of a table where several columns can sort, one at a time. The sorting column
+ * shows ▲ or ▼ and a click turns it round; the others show a faint ↕ and a click sorts by them.
+ */
+export function ColumnSort({ label, direction, words, first, onSort }: ColumnSortProps) {
+  const next = direction === null ? first : direction === 'asc' ? 'desc' : 'asc'
+  const now = direction === null ? 'not sorted' : `sorted ${words[direction]}`
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(next)}
+      title={`${label}: ${now}. Click for ${words[next]}.`}
+      aria-label={`Sort by ${label}, ${now}. Click for ${words[next]}.`}
+      data-active={direction ? 'true' : undefined}
+      className={`grid size-6 place-items-center rounded-md hover:bg-page ${
+        direction ? 'text-brand-navy' : 'text-ink-subtle'
+      }`}
+    >
+      <span aria-hidden="true" className="text-[10px] leading-none">
+        {direction === 'asc' ? '▲' : direction === 'desc' ? '▼' : '↕'}
+      </span>
+    </button>
+  )
+}
+
 interface ColumnHeaderProps {
   label: string
   children?: ReactNode

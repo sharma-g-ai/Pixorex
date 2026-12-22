@@ -23,7 +23,7 @@ export function CountedScansDialog(props: CountedScansDialogProps) {
   const { pathname, search } = useLocation()
   const columns: Column<CountedScan>[] = [
     {
-      header: 'Scan ID',
+      header: 'Scan',
       width: 1.3,
       cell: (s) => (
         <Link
@@ -35,17 +35,29 @@ export function CountedScansDialog(props: CountedScansDialogProps) {
         </Link>
       ),
     },
-    { header: 'As written', cell: (s) => <span className="font-mono">{s.value}</span> },
-    { header: 'Location', width: 1.4, cell: (s) => s.location_path },
     {
-      header: 'Captured',
-      width: 1.2,
-      cell: (s) => (
-        <>
-          {s.captured_by_name}
-          <span className="block font-mono text-meta">{dateTime(s.captured_at)}</span>
-        </>
-      ),
+      header: 'Scanned',
+      cell: (s) => <span className="font-mono text-meta">{dateTime(s.captured_at)}</span>,
+    },
+    {
+      header: 'Where',
+      width: 1.4,
+      cell: (s) => {
+        const parts = s.location_path.split(' › ')
+        return (
+          <>
+            {parts.length > 1 ? parts.slice(1).join(' › ') : s.location_path}
+            {parts.length > 1 && (
+              <span className="block text-meta text-ink-subtle">{parts[0]}</span>
+            )}
+          </>
+        )
+      },
+    },
+    { header: 'Technician', cell: (s) => s.captured_by_name },
+    {
+      header: 'As written',
+      cell: (s) => <span className="font-mono">{s.value}</span>,
     },
   ]
   return (
@@ -65,6 +77,11 @@ export function CountedScansDialog(props: CountedScansDialogProps) {
         "We couldn't load these scans. Please try again."
       ) : (
         <div className="flex flex-col gap-4">
+          <p className="text-small text-ink-muted">
+            {scans.items.length}
+            {scans.hasNextPage ? '+' : ''} {scans.items.length === 1 ? 'scan' : 'scans'}, newest
+            first. Open a scan to see its photos, values and history.
+          </p>
           <DataTable
             label="Scans counted"
             columns={columns}

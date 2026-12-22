@@ -1,29 +1,40 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useBusinessUnits } from '../../api/businessUnits'
 import { ApiError } from '../../api/client'
 import { useInventory, type Inventory, type InventoryRow } from '../../api/inventory'
-import { usePublishedPlaces } from '../../api/locations'
+import { usePublishedPlaces, type PublishedPlace } from '../../api/locations'
 import { useDashboard } from '../../app/DashboardContext'
 import { Badge } from '../../components/Badge'
 import { buttonClasses } from '../../components/buttonClasses'
 import { Card } from '../../components/Card'
+import {
+  ColumnFilter,
+  ColumnHeader,
+  ColumnSort,
+  DateRangeFilter,
+  FilterChips,
+  TextSearchFilter,
+  type Chip,
+} from '../../components/ColumnFilter'
 import { DataTable, type Column } from '../../components/DataTable'
+import { rangeChip } from '../../components/filterChips'
 import { PageHeader } from '../../components/layout/PageHeader'
 import { LoadMore } from '../../components/LoadMore'
 import { SelectField } from '../../components/SelectField'
-import { TextField } from '../../components/TextField'
 import { dateTime, istDay } from '../../lib/time'
 import { CountedScansDialog } from './CountedScansDialog'
 import {
+  DEFAULT_SORT,
   filtersFromParams,
   inventoryQuery,
   isNarrowed,
   NO_FILTERS,
-  placeOptions,
-  withDay,
+  pathTo,
+  sortOf,
   type InventoryFilters,
 } from './inventoryFilters'
+import { LocationMenu } from './LocationMenu'
 
 /**
  * Inventory (contracts 3.29, 3.30): submitted scans of one equipment type, counted per value of
@@ -86,13 +97,14 @@ function UnitInventory({ buId, unitPicker }: { buId: string; unitPicker?: ReactN
   const put = (change: Partial<InventoryFilters> & { value?: string }) => {
     const next = new URLSearchParams(params)
     for (const [key, value] of Object.entries(change)) {
-      if (value) next.set(key, value)
+      // The default order is left out of the address, like any filter that is off.
+      if (value && !(key === 'sort' && value === DEFAULT_SORT)) next.set(key, value)
       else next.delete(key)
     }
     setParams(next, { replace: true })
   }
-  // The type stays: "clear" is about seeing every scan of it.
-  const clear = () => put({ ...NO_FILTERS, type: filters.type })
+  // The type and the order stay: "clear" is about seeing every scan of the type.
+  const clearAll = () => put({ ...NO_FILTERS })
 
   // The address can name a type or place of another unit (the unit was switched, or an old
   // link): drop them and show this unit.
@@ -112,55 +124,34 @@ function UnitInventory({ buId, unitPicker }: { buId: string; unitPicker?: ReactN
     )
   }, [notOurs, setParams])
 
-  // Types, columns and totals are the same on every page loaded.
+  // Types and totals are the same on every page loaded.
   const view = inventory.data?.pages[0]
   const type = view?.types.find((t) => t.equipment_type_id === view.equipment_type_id)
+  const placeName = pathTo(places.data ?? [], filters.place)
+    .map((p) => p.name)
+    .join(' › ')
 
   return (
     <>
       <PageHeader title="Inventory" />
       <div className="flex grow flex-col gap-4 overflow-y-auto px-8 pt-6 pb-8 *:shrink-0">
-        <div className="flex flex-wrap items-end gap-3">
-          {unitPicker}
-          {view && type && (
-            <SelectField
-              label="Equipment type"
-              className="w-56"
-              value={type.equipment_type_id}
-              options={view.types.map((t) => ({ value: t.equipment_type_id, label: t.name }))}
-              onChange={(e) => put({ type: e.target.value, value: '' })}
-            />
-          )}
-          <SelectField
-            label="Location"
-            className="w-56"
-            value={filters.place}
-            options={placeOptions(places.data ?? [])}
-            onChange={(e) => put({ place: e.target.value })}
-          />
-          <TextField
-            label="Scanned from"
-            type="date"
-            className="w-40"
-            max={istDay()}
-            value={filters.from}
-            onChange={(e) => put(withDay(filters, 'from', e.target.value))}
-          />
-          <TextField
-            label="Scanned to"
-            type="date"
-            className="w-40"
-            max={istDay()}
-            value={filters.to}
-            onChange={(e) => put(withDay(filters, 'to', e.target.value))}
-          />
-          <SearchBox value={filters.q} onSearch={(q) => put({ q })} />
-          {isNarrowed(filters) && (
-            <button type="button" className={`h-10.5 ${buttonClasses('link')}`} onClick={clear}>
-              Clear filters
-            </button>
-          )}
-        </div>
+        {(unitPicker || (view && type)) && (
+          <div className="flex flex-wrap items-end gap-3">
+            {unitPicker}
+            {view && type && (
+              <SelectField
+                label="Equipment type"
+                className="w-72"
+                value={type.equipment_type_id}
+                options={view.types.map((t) => ({
+                  value: t.equipment_type_id,
+                  label: `${t.name} · by ${t.count_field_label}`,
+                }))}
+                onChange={(e) => put({ type: e.target.value, value: '' })}
+              />
+            )}
+          </div>
+        )}
         {inventory.isPending ? (
           <Card>Loading inventory…</Card>
         ) : inventory.isError ? (
@@ -174,16 +165,34 @@ function UnitInventory({ buId, unitPicker }: { buId: string; unitPicker?: ReactN
           </Card>
         ) : (
           <>
-            <Totals view={view} countedBy={type.count_field_label} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <FilterChips
+                chips={filterChips(filters, put, type.count_field_label, placeName)}
+                onClearAll={clearAll}
+              />
+              <Totals view={view} countedBy={type.count_field_label} />
+            </div>
             <DataTable
               label="Inventory"
-              columns={inventoryColumns(view, type.count_field_label, (value) => put({ value }))}
+              columns={inventoryColumns({
+                countedBy: type.count_field_label,
+                filters,
+                places: places.data ?? [],
+                put,
+              })}
               rows={inventory.items}
               rowKey={(r) => r.value}
               empty={
-                isNarrowed(filters)
-                  ? 'No submitted scans match these filters.'
-                  : 'No submitted scans yet. A scan is counted here as soon as it is submitted.'
+                isNarrowed(filters) ? (
+                  <>
+                    No submitted scans match these filters.{' '}
+                    <button type="button" className={buttonClasses('link')} onClick={clearAll}>
+                      Clear all filters
+                    </button>
+                  </>
+                ) : (
+                  'No submitted scans yet. A scan is counted here as soon as it is submitted.'
+                )
               }
             />
             <LoadMore {...inventory} />
@@ -195,9 +204,12 @@ function UnitInventory({ buId, unitPicker }: { buId: string; unitPicker?: ReactN
           buId={buId}
           value={opened}
           countedBy={type.count_field_label}
-          // The type on screen, also when the address does not name one.
+          // The type on screen, also when the address does not name one. The search and the
+          // order are not part of it: a count is always its whole group, newest scan first.
           query={{
-            ...inventoryQuery({ ...filters, q: '' }),
+            ...(filters.place ? { location_node_id: filters.place } : {}),
+            ...(filters.from ? { from: filters.from } : {}),
+            ...(filters.to ? { to: filters.to } : {}),
             equipment_type_id: type.equipment_type_id,
           }}
           onClose={() => put({ value: '' })}
@@ -211,24 +223,100 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 function Totals({ view, countedBy }: { view: Inventory; countedBy: string }) {
   return (
-    <p role="status" className="text-small text-ink-muted">
-      <b className="text-ink">{plural(view.scans_total, 'scan')}</b> in{' '}
-      <b className="text-ink">{plural(view.values_total, 'group')}</b>, counted by {countedBy}.
-      {view.not_submitted > 0 && ` ${view.not_submitted} not submitted yet, so not counted.`}
+    <p
+      role="status"
+      className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 text-small text-ink-muted"
+    >
+      <span>
+        <b className="text-ink">{view.values_total}</b> {countedBy}{' '}
+        {view.values_total === 1 ? 'value' : 'values'}
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>
+        <b className="text-ink">{plural(view.scans_total, 'submitted scan')}</b> counted
+      </span>
+      {view.not_submitted > 0 && (
+        <span>
+          <Badge tone="warning">{view.not_submitted} not submitted yet</Badge> not counted
+        </span>
+      )}
     </p>
   )
 }
 
+/** The filters in use, each removable on its own. The order is not a filter, so it has none. */
+function filterChips(
+  filters: InventoryFilters,
+  put: (change: Partial<InventoryFilters>) => void,
+  countedBy: string,
+  placeName: string,
+): Chip[] {
+  const chips: Chip[] = []
+  if (filters.q)
+    chips.push({
+      key: 'search',
+      text: `${countedBy}: ${filters.q}`,
+      onRemove: () => put({ q: '' }),
+    })
+  if (filters.place)
+    chips.push({
+      key: 'place',
+      // A place of an old link that is not in the tree any more still gets a chip to remove.
+      text: `Location: ${placeName || 'Unknown'}`,
+      onRemove: () => put({ place: '' }),
+    })
+  if (filters.from || filters.to)
+    chips.push({
+      key: 'date',
+      text: rangeChip('Last scanned', { from: filters.from, to: filters.to }),
+      onRemove: () => put({ from: '', to: '' }),
+    })
+  return chips
+}
+
 const SHOWN_PLACES = 3
 
-function inventoryColumns(
-  view: Inventory,
-  countedBy: string,
-  open: (value: string) => void,
-): Column<InventoryRow>[] {
+interface ColumnsInput {
+  countedBy: string
+  filters: InventoryFilters
+  places: PublishedPlace[]
+  put: (change: Partial<InventoryFilters> & { value?: string }) => void
+}
+
+/** Each column header sorts and filters its own column, as on Scans. */
+function inventoryColumns({
+  countedBy,
+  filters,
+  places,
+  put,
+}: ColumnsInput): Column<InventoryRow>[] {
+  const sortBy = (column: 'count' | 'last_scanned' | 'value') => (direction: 'asc' | 'desc') =>
+    put({ sort: `${column}_${direction}` })
   return [
     {
-      header: countedBy,
+      header: (
+        <ColumnHeader label={countedBy}>
+          <ColumnSort
+            label={countedBy}
+            direction={sortOf(filters.sort, 'value')}
+            words={{ asc: 'A to Z', desc: 'Z to A' }}
+            first="asc"
+            onSort={sortBy('value')}
+          />
+          <ColumnFilter label={countedBy} active={filters.q !== ''}>
+            {(close) => (
+              <TextSearchFilter
+                title={countedBy}
+                value={filters.q}
+                onChange={(q) => put({ q: q.trim() })}
+                onDone={close}
+                placeholder="For example B-1023"
+                hint="Case and spaces don't matter. Finds every value that contains it."
+              />
+            )}
+          </ColumnFilter>
+        </ColumnHeader>
+      ),
       width: 1.3,
       cell: (r) => (
         <>
@@ -236,7 +324,7 @@ function inventoryColumns(
             type="button"
             className="text-left font-mono font-semibold wrap-break-word hover:underline"
             aria-label={`Show the scans of ${r.value}`}
-            onClick={() => open(r.value)}
+            onClick={() => put({ value: r.value })}
           >
             {r.value}
           </button>
@@ -249,27 +337,30 @@ function inventoryColumns(
       ),
     },
     {
-      header: 'Count',
-      width: '4.5rem',
-      align: 'right',
-      cell: (r) => <span className="text-card-title font-bold">{r.count}</span>,
-    },
-    ...view.columns.map((c): Column<InventoryRow> => ({
-      header: c.label,
-      width: 1.2,
-      cell: (r) => (
-        <span className="flex flex-wrap items-center gap-1.5">
-          {r.details[c.field_key] ?? '—'}
-          {r.varies.includes(c.field_key) && (
-            <span title="Its scans have different values here. The latest one is shown.">
-              <Badge tone="warning">Differs</Badge>
-            </span>
-          )}
-        </span>
+      header: (
+        <ColumnHeader label="Count">
+          <ColumnSort
+            label="Count"
+            direction={sortOf(filters.sort, 'count')}
+            words={{ asc: 'fewest first', desc: 'most first' }}
+            first="desc"
+            onSort={sortBy('count')}
+          />
+        </ColumnHeader>
       ),
-    })),
+      width: '6.5rem',
+      cell: (r) => <span className="text-card-title font-bold tabular-nums">{r.count}</span>,
+    },
     {
-      header: 'Where',
+      header: (
+        <ColumnHeader label="Location">
+          <LocationMenu
+            places={places}
+            value={filters.place}
+            onChange={(place) => put({ place })}
+          />
+        </ColumnHeader>
+      ),
       width: 1.7,
       cell: (r) => (
         <ul className="flex flex-col gap-0.5 text-small">
@@ -290,36 +381,40 @@ function inventoryColumns(
       ),
     },
     {
-      header: 'Last scanned',
-      width: 1.1,
-      cell: (r) => <span className="font-mono text-meta">{dateTime(r.last_scanned_at)}</span>,
+      header: (
+        <ColumnHeader label="Last scanned">
+          <ColumnSort
+            label="Last scanned"
+            direction={sortOf(filters.sort, 'last_scanned')}
+            words={{ asc: 'oldest first', desc: 'newest first' }}
+            first="desc"
+            onSort={sortBy('last_scanned')}
+          />
+          <ColumnFilter
+            label="Last scanned"
+            align="right"
+            active={Boolean(filters.from || filters.to)}
+          >
+            {(close) => (
+              <DateRangeFilter
+                title="Scanned between"
+                value={{ from: filters.from, to: filters.to }}
+                onChange={(range) => put(range)}
+                onDone={close}
+                max={istDay()}
+                hint="The day the photos were taken. Only scans in these days are counted. Leave a side empty for no limit."
+              />
+            )}
+          </ColumnFilter>
+        </ColumnHeader>
+      ),
+      width: 1.2,
+      // When the newest of its photos was taken on the phone, not when it was submitted.
+      cell: (r) => (
+        <span className="font-mono text-meta" title="When the latest photo was taken">
+          {dateTime(r.last_scanned_at)}
+        </span>
+      ),
     },
   ]
-}
-
-/** Asks after a short pause, so each key is not a request. */
-function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
-  const [text, setText] = useState(value)
-  const [shown, setShown] = useState(value)
-  // Cleared (or changed) from outside: the box follows the address.
-  if (shown !== value) {
-    setShown(value)
-    setText(value)
-  }
-  useEffect(() => {
-    if (text.trim() === value) return
-    const timer = setTimeout(() => onSearch(text.trim()), 300)
-    return () => clearTimeout(timer)
-  }, [text, value, onSearch])
-  return (
-    <TextField
-      label="Search"
-      type="search"
-      className="w-56"
-      maxLength={200}
-      placeholder="Batch, product…"
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-    />
-  )
 }

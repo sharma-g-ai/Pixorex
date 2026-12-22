@@ -391,8 +391,9 @@ paths:
 
 
         One type of one unit at a time: its submitted scans, grouped by the current value of its count field
-        (is_primary_key), the biggest count first. Values match ignoring case and spaces; for a number field 17
-        and 17.0 are the same too. Scans not submitted, closed or discarded are never counted.'
+        (is_primary_key), the biggest count first unless sort says otherwise. Values match ignoring case and
+        spaces; for a number field 17 and 17.0 are the same too. Scans not submitted, closed or discarded are
+        never counted.'
       x-roles: *id009
       x-brd:
       - US-012b
@@ -423,6 +424,22 @@ paths:
         schema:
           type: string
           maxLength: 200
+      - name: sort
+        in: query
+        required: false
+        description: 'The order of the values: by count, by the latest scan of each, or by the value itself
+          (ignoring case and spaces), either way. Ties go by the value. A cursor only works with the sort it
+          was made for.'
+        schema:
+          type: string
+          enum:
+          - count_desc
+          - count_asc
+          - last_scanned_desc
+          - last_scanned_asc
+          - value_asc
+          - value_desc
+          default: count_desc
       - *id002
       - *id003
       responses:

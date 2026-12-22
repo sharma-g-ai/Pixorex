@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   CheckListFilter,
   ColumnFilter,
+  ColumnSort,
   DateRangeFilter,
   FilterChips,
   SortToggle,
@@ -188,6 +189,54 @@ describe('SortToggle', () => {
   })
 })
 
+describe('ColumnSort', () => {
+  const words = { asc: 'fewest first', desc: 'most first' }
+  const sort = (direction: 'asc' | 'desc' | null, first: 'asc' | 'desc' = 'desc') => {
+    const onSort = vi.fn()
+    render(
+      <ColumnSort
+        label="Count"
+        direction={direction}
+        words={words}
+        first={first}
+        onSort={onSort}
+      />,
+    )
+    return { onSort, button: screen.getByRole('button') }
+  }
+
+  it('GIVEN another column sorts THEN shows ↕ and a click sorts by this one, its first way', () => {
+    const { onSort, button } = sort(null)
+    expect(button).toHaveAccessibleName('Sort by Count, not sorted. Click for most first.')
+    expect(button).toHaveTextContent('↕')
+    expect(button).not.toHaveAttribute('data-active')
+    fireEvent.click(button)
+    expect(onSort).toHaveBeenCalledWith('desc')
+  })
+
+  it('GIVEN another column sorts and the first way is up THEN a click sorts up', () => {
+    const { onSort } = sort(null, 'asc')
+    fireEvent.click(screen.getByRole('button'))
+    expect(onSort).toHaveBeenCalledWith('asc')
+  })
+
+  it('GIVEN this column sorts down THEN shows ▼ and a click turns it round', () => {
+    const { onSort, button } = sort('desc')
+    expect(button).toHaveAccessibleName('Sort by Count, sorted most first. Click for fewest first.')
+    expect(button).toHaveTextContent('▼')
+    expect(button).toHaveAttribute('data-active', 'true')
+    fireEvent.click(button)
+    expect(onSort).toHaveBeenCalledWith('asc')
+  })
+
+  it('GIVEN this column sorts up THEN shows ▲ and a click turns it down', () => {
+    const { onSort, button } = sort('asc')
+    expect(button).toHaveTextContent('▲')
+    fireEvent.click(button)
+    expect(onSort).toHaveBeenCalledWith('desc')
+  })
+})
+
 describe('FilterChips', () => {
   it('GIVEN no filters THEN shows nothing', () => {
     const { container } = render(<FilterChips chips={[]} onClearAll={() => {}} />)
@@ -236,5 +285,6 @@ describe('chip text', () => {
     )
     expect(rangeChip('Date', { from: '2026-11-12', to: '' })).toBe('Date: from 12 Nov')
     expect(rangeChip('Date', { from: '', to: '2026-11-16' })).toBe('Date: until 16 Nov')
+    expect(rangeChip('Date', { from: '2026-11-12', to: '2026-11-12' })).toBe('Date: 12 Nov')
   })
 })

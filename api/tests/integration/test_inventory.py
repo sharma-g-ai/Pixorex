@@ -1,5 +1,6 @@
 """Contracts 3.29-3.31 against PostgreSQL: scans counted by their type's count field."""
 
+import base64
 import json
 import uuid
 from collections.abc import Callable
@@ -278,3 +279,77 @@ def test_values_already_used_are_offered_most_used_first(api: Api, store: Store)
     assert offered("?limit=1") == [("B-1023", 3)]
     assert offered("?q=zz") == []
     _problem(api.get(f"/equipment-types/{uuid.uuid4()}/count-values", TARA), 404, "not-found")
+
+
+SORTED = {
+    "count_desc": ["B", "A", "C", "d", "E"],
+    "count_asc": ["A", "C", "d", "E", "B"],
+    "last_scanned_desc": ["B", "C", "E", "A", "d"],
+    "last_scanned_asc": ["d", "A", "C", "E", "B"],
+    "value_asc": ["A", "B", "C", "d", "E"],
+    "value_desc": ["E", "d", "C", "B", "A"],
+}
+
+
+@pytest.fixture
+def sortable(store: Store) -> Store:
+    """B twice (newest), A, C and E once, d once and oldest; C and E scanned at the same moment,
+    so the time sorts must break that tie by value too."""
+    store.scan("A", days_ago=5)
+    store.scan("B", days_ago=3)
+    store.scan("B")
+    c = store.scan("C", days_ago=1)
+    e = store.scan("E", days_ago=2)
+    store.scan("d", days_ago=7)
+    store.sql(
+        "UPDATE scan SET captured_at = (SELECT captured_at FROM scan WHERE id = %s) WHERE id = %s",
+        (c, e),
+    )
+    return store
+
+
+@pytest.mark.parametrize("sort", list(SORTED))
+def test_every_sort_orders_the_values_and_pages_without_gaps(
+    sortable: Store, inventory: Any, sort: str
+) -> None:
+    """GIVEN batches with different counts and scan times WHEN an admin sorts by count, last
+    scan or value, either way THEN the list is in that order, page by page alike."""
+    whole = inventory(f"&sort={sort}")
+    assert [i["value"] for i in whole["items"]] == SORTED[sort]
+    assert (whole["values_total"], whole["scans_total"]) == (5, 6)
+    for size in (1, 2):
+        seen, cursor = [], ""
+        while cursor is not None:
+            body = inventory(f"&sort={sort}&limit={size}{cursor and f'&cursor={cursor}'}")
+            assert len(body["items"]) <= size
+            seen += [i["value"] for i in body["items"]]
+            cursor = body["page"]["next_cursor"]
+        assert seen == SORTED[sort]
+
+
+def test_the_default_sort_is_the_biggest_count_first(sortable: Store, inventory: Any) -> None:
+    assert [i["value"] for i in inventory()["items"]] == SORTED["count_desc"]
+
+
+def test_a_sort_keeps_the_filters(sortable: Store, inventory: Any) -> None:
+    since = (datetime.now(UTC) - timedelta(days=4)).date()
+    body = inventory(f"&sort=value_desc&from={since}")
+    assert [i["value"] for i in body["items"]] == ["E", "C", "B"]
+    assert body["scans_total"] == 4  # B's older scan is before the start, so B counts 1
+    assert [i["value"] for i in inventory("&sort=count_asc&q=b")["items"]] == ["B"]
+
+
+def test_a_cursor_only_works_for_its_own_sort(api: Api, sortable: Store, inventory: Any) -> None:
+    url = f"/business-units/{P04}/inventory?equipment_type_id={sortable.type_id}"
+    by_count = inventory("&sort=count_desc&limit=1")["page"]["next_cursor"]
+    by_time = inventory("&sort=last_scanned_desc&limit=1")["page"]["next_cursor"]
+    _problem(api.get(f"{url}&sort=value_asc&cursor={by_count}", BO), 400, "bad-request")
+    _problem(api.get(f"{url}&sort=count_desc&cursor={by_time}", BO), 400, "bad-request")
+    forged = {
+        "count_desc": ["count_desc", "many", "A"],
+        "last_scanned_asc": ["last_scanned_asc", "yesterday", "A"],
+    }
+    for sort, parts in forged.items():
+        cursor = base64.urlsafe_b64encode(json.dumps(parts).encode()).decode()
+        _problem(api.get(f"{url}&sort={sort}&cursor={cursor}", BO), 400, "bad-request")
+    _problem(api.get(f"{url}&sort=price", BO), 400, "validation")
